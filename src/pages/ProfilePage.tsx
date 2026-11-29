@@ -4,17 +4,21 @@ import {
   Award,
   Bell,
   Clock,
+  Download,
   Flame,
   HardDrive,
   Info,
+  Loader2,
   LogIn,
   LogOut,
   Monitor,
   Moon,
+  RefreshCw,
   Sun,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
+import { openApkDownload, type UpdateCheckResult } from '../services/appUpdater';
 import type {
   OfflineTrackRecord,
   SyncState,
@@ -28,6 +32,9 @@ interface ProfilePageProps {
   authSession: AuthSession;
   syncState: SyncState;
   offlineMap: Record<string, OfflineTrackRecord>;
+  updateInfo?: UpdateCheckResult | null;
+  checkingUpdates?: boolean;
+  onCheckForUpdates?: () => Promise<UpdateCheckResult | null>;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onUpdatePreferences: (partial: Partial<UserPreferences>) => void;
@@ -89,6 +96,9 @@ export function ProfilePage({
   authSession,
   syncState,
   offlineMap,
+  updateInfo = null,
+  checkingUpdates = false,
+  onCheckForUpdates,
   onSignIn,
   onSignOut,
   onUpdatePreferences,
@@ -97,6 +107,7 @@ export function ProfilePage({
 }: ProfilePageProps) {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const isNativeAndroid = Capacitor.isNativePlatform();
 
   const downloadedTracks = useMemo(
@@ -380,6 +391,72 @@ export function ProfilePage({
           </div>
         </div>
       </section>
+
+      {/* App Updates (Android APK) */}
+      {isNativeAndroid && onCheckForUpdates && (
+        <section className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <RefreshCw className="w-5 h-5 text-brand-orange" />
+              <div>
+                <h3 className="text-base font-bold">App Updates</h3>
+                <p className="text-xs text-stone-500 dark:text-slate-400">
+                  {updateInfo?.installedBuild
+                    ? `Installed Build #${updateInfo.installedBuild} (v${updateInfo.installedVersion})`
+                    : 'Check GitHub Releases for newer APK builds'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={checkingUpdates}
+                onClick={() => {
+                  setUpdateError(null);
+                  void onCheckForUpdates().catch((err: unknown) => {
+                    setUpdateError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not reach GitHub Releases. Check your connection.',
+                    );
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-50 dark:hover:bg-slate-800 disabled:opacity-60"
+              >
+                {checkingUpdates ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>{checkingUpdates ? 'Checking...' : 'Check for Updates'}</span>
+              </button>
+
+              {updateInfo?.updateAvailable && (
+                <button
+                  type="button"
+                  onClick={() => openApkDownload(updateInfo.downloadUrl)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-orange text-white text-xs font-semibold shadow-sm"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Update to {updateInfo.latestTag ?? `Build #${updateInfo.latestBuild}`}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {updateInfo && !updateInfo.updateAvailable && !updateError && (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">
+              You are on the latest release ({updateInfo.latestTag ?? `Build #${updateInfo.installedBuild}`}).
+            </p>
+          )}
+          {updateError && (
+            <p className="text-xs text-rose-500 bg-rose-500/10 px-3 py-2 rounded-xl">
+              {updateError}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Offline Storage Manager */}
       <section className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">

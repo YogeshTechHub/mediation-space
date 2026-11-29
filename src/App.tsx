@@ -17,6 +17,11 @@ import {
   type AuthSession,
 } from './services/firebase';
 import {
+  checkForAndroidUpdate,
+  openApkDownload,
+  type UpdateCheckResult,
+} from './services/appUpdater';
+import {
   downloadTrackForOffline,
   listOfflineTracks,
   removeOfflineTrack,
@@ -68,6 +73,9 @@ export function App() {
   const [autoPlayNext, setAutoPlayNext] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   const uid = authSession.user?.uid ?? null;
 
@@ -109,6 +117,28 @@ export function App() {
     }
     return undefined;
   }, [syncState.preferences.theme]);
+
+  // Silent startup update check on Android APK
+  const handleCheckForUpdates = useCallback(async () => {
+    setCheckingUpdates(true);
+    try {
+      const result = await checkForAndroidUpdate();
+      setUpdateInfo(result);
+      if (result.updateAvailable) {
+        setUpdateDismissed(false);
+      }
+      return result;
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void handleCheckForUpdates().catch(() => {
+      // Offline or GitHub unreachable on startup; ignore silently
+    });
+  }, [handleCheckForUpdates]);
 
   // Android hardware Back button handling
   useEffect(() => {
@@ -255,6 +285,35 @@ export function App() {
         }`}
       >
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+          {updateInfo?.updateAvailable && !updateDismissed && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
+              <div className="min-w-0">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  Update Available ({updateInfo.latestTag ?? `Build ${updateInfo.latestBuild}`})
+                </p>
+                <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                  Installed: Build #{updateInfo.installedBuild} • Latest: Build #{updateInfo.latestBuild}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openApkDownload(updateInfo.downloadUrl)}
+                  className="px-3.5 py-1.5 rounded-xl bg-brand-orange text-white text-xs font-semibold shadow-sm"
+                >
+                  Update
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpdateDismissed(true)}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-stone-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  Later
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'today' && (
             <TodayPage
               syncState={syncState}
@@ -310,6 +369,9 @@ export function App() {
               authSession={authSession}
               syncState={syncState}
               offlineMap={offlineMap}
+              updateInfo={updateInfo}
+              checkingUpdates={checkingUpdates}
+              onCheckForUpdates={handleCheckForUpdates}
               onSignIn={handleSignIn}
               onSignOut={handleSignOut}
               onUpdatePreferences={handleUpdatePreferences}
