@@ -1,6 +1,21 @@
-import { CloudMoon, Moon, Play, Timer, Volume2 } from 'lucide-react';
+import {
+  Clock,
+  CloudMoon,
+  Flower2,
+  Moon,
+  Play,
+  Repeat,
+  Timer,
+  Volume2,
+} from 'lucide-react';
 import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/catalog';
-import { catalog, getNextUncompletedTrack } from '../data/catalog';
+import type { PlayTrackOptions } from '../components/AudioPlayer';
+import {
+  catalog,
+  formatTime,
+  getNextUncompletedTrack,
+  getTrackDisplayTitle,
+} from '../data/catalog';
 
 interface SleepPageProps {
   completedTrackIds: string[];
@@ -8,8 +23,13 @@ interface SleepPageProps {
   sleepTimerMinutes: number | null;
   nightMode: boolean;
   onSetSleepTimer: (minutes: number | null) => void;
-  onPlayTrack: (track: CatalogTrack, item: CatalogItem) => void;
+  onPlayTrack: (
+    track: CatalogTrack,
+    item: CatalogItem,
+    options?: PlayTrackOptions,
+  ) => void;
   onOpenPack: (item: CatalogItem) => void;
+  onNavigateVethathiri?: () => void;
 }
 
 const TIMER_OPTIONS: Array<{ label: string; value: number | null }> = [
@@ -28,12 +48,17 @@ export function SleepPage({
   onSetSleepTimer,
   onPlayTrack,
   onOpenPack,
+  onNavigateVethathiri,
 }: SleepPageProps) {
   const sleepItems = catalog.sections.sleep ?? [];
   const featured = sleepItems[0];
   const featuredTrack = featured
     ? getNextUncompletedTrack(featured, completedTrackIds)
     : undefined;
+  const vethathiriItem = catalog.sections.vethathiri?.[0];
+  const bodyRelaxationTrack =
+    vethathiriItem?.tracks.find((t) => t.isPriorityPick) ??
+    vethathiriItem?.tracks[0];
 
   return (
     <div className="space-y-6 pb-8">
@@ -123,6 +148,88 @@ export function SleepPage({
                 className="px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition-colors"
               >
                 All Tracks ({featured.tracks.length})
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Featured Vethathiri Maharishi Body Relaxation Pick */}
+      {vethathiriItem && bodyRelaxationTrack && (
+        <section
+          aria-label="Featured Body Relaxation by Vethathiri Maharishi"
+          className="rounded-3xl p-6 border border-amber-500/30 bg-gradient-to-br from-amber-950/90 via-slate-900 to-violet-950/90 text-slate-100 shadow-md"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="space-y-2 max-w-xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                  <Flower2 className="w-3.5 h-3.5 text-amber-300" />
+                  Vethathiri Maharishi · Sleep &amp; Body/Mind Relaxation
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs text-slate-300 font-medium">
+                  <Clock className="w-3.5 h-3.5 text-amber-300" />
+                  {formatTime(bodyRelaxationTrack.durationSeconds ?? 1110)}
+                </span>
+              </div>
+
+              <h2 className="text-xl sm:text-2xl font-bold">
+                {getTrackDisplayTitle(bodyRelaxationTrack)}
+                {bodyRelaxationTrack.tamilTitle ? (
+                  <span className="ml-2 text-sm font-medium text-amber-200/90">
+                    · {bodyRelaxationTrack.tamilTitle}
+                  </span>
+                ) : null}
+              </h2>
+
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                {bodyRelaxationTrack.description}
+              </p>
+              {bodyRelaxationTrack.posture && (
+                <p className="text-xs text-amber-200/90">
+                  <strong>Posture:</strong> {bodyRelaxationTrack.posture}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onPlayTrack(bodyRelaxationTrack, vethathiriItem, {
+                    nightMode: true,
+                  })
+                }
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold shadow-md transition-transform active:scale-95"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Play Now</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onPlayTrack(bodyRelaxationTrack, vethathiriItem, {
+                    loop: true,
+                    nightMode: true,
+                  })
+                }
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl bg-violet-600/80 hover:bg-violet-500 text-white text-sm font-semibold transition-colors"
+              >
+                <Repeat className="w-4 h-4" />
+                <span>Loop for Sleep</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateVethathiri
+                    ? onNavigateVethathiri()
+                    : onOpenPack(vethathiriItem)
+                }
+                className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition-colors"
+              >
+                SKY Sanctuary (12)
               </button>
             </div>
           </div>

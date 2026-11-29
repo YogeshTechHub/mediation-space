@@ -1,6 +1,12 @@
-import { Compass, Moon, Music, Sun, User } from 'lucide-react';
+import { Compass, Flower2, Moon, Music, Sun, User } from 'lucide-react';
 
-export type NavTab = 'today' | 'meditate' | 'sleep' | 'music' | 'profile';
+export type NavTab =
+  | 'today'
+  | 'meditate'
+  | 'vethathiri'
+  | 'sleep'
+  | 'music'
+  | 'profile';
 
 interface NavigationProps {
   activeTab: NavTab;
@@ -9,12 +15,23 @@ interface NavigationProps {
   offlineCount: number;
 }
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Sun }> = [
-  { id: 'today', label: 'Today', icon: Sun },
-  { id: 'meditate', label: 'Meditate', icon: Compass },
-  { id: 'sleep', label: 'Sleep', icon: Moon },
-  { id: 'music', label: 'Music', icon: Music },
-  { id: 'profile', label: 'Profile', icon: User },
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  mobileLabel: string;
+  icon: typeof Sun;
+}> = [
+  { id: 'today', label: 'Today', mobileLabel: 'Today', icon: Sun },
+  { id: 'meditate', label: 'Meditate', mobileLabel: 'Meditate', icon: Compass },
+  {
+    id: 'vethathiri',
+    label: 'Vethathiri Maharishi Meditation',
+    mobileLabel: 'Vethathiri',
+    icon: Flower2,
+  },
+  { id: 'sleep', label: 'Sleep', mobileLabel: 'Sleep', icon: Moon },
+  { id: 'music', label: 'Music', mobileLabel: 'Music', icon: Music },
+  { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: User },
 ];
 
 export function Navigation({
@@ -52,16 +69,19 @@ export function Navigation({
         <nav className="flex-1 px-3 space-y-1.5" aria-label="Main navigation">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const isActive = activeTab === id;
+            const isVethathiri = id === 'vethathiri';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => onSelectTab(id)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-medium transition-all ${
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-medium text-left transition-all ${
                   isActive
                     ? nightMode
                       ? 'bg-indigo-500/20 text-indigo-200'
-                      : 'bg-brand-orange/12 text-brand-orange dark:bg-brand-orange/20 dark:text-brand-amber'
+                      : isVethathiri
+                        ? 'bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                        : 'bg-brand-orange/12 text-brand-orange dark:bg-brand-orange/20 dark:text-brand-amber'
                     : nightMode
                       ? 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
                       : 'text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800/60'
@@ -69,7 +89,7 @@ export function Navigation({
                 aria-current={isActive ? 'page' : undefined}
               >
                 <Icon className="w-5 h-5 shrink-0" />
-                <span>{label}</span>
+                <span className="leading-snug">{label}</span>
               </button>
             );
           })}
@@ -100,15 +120,15 @@ export function Navigation({
         }`}
         aria-label="Mobile navigation"
       >
-        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        <div className="grid grid-cols-6 h-16 max-w-lg mx-auto">
+          {NAV_ITEMS.map(({ id, mobileLabel, icon: Icon }) => {
             const isActive = activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => onSelectTab(id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
+                className={`flex flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-medium transition-colors ${
                   isActive
                     ? nightMode
                       ? 'text-indigo-300'
@@ -120,7 +140,7 @@ export function Navigation({
                 aria-current={isActive ? 'page' : undefined}
               >
                 <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
-                <span>{label}</span>
+                <span className="truncate max-w-full leading-tight">{mobileLabel}</span>
               </button>
             );
           })}

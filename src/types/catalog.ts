@@ -5,6 +5,7 @@ export type CatalogSection =
   | 'kids'
   | 'minis'
   | 'animations'
+  | 'vethathiri'
   | 'music';
 
 export interface ColorPalette {
@@ -19,6 +20,15 @@ export interface CatalogTrack {
   id: string;
   name: string;
   title?: string;
+  tamilTitle?: string;
+  description?: string;
+  recommendedTiming?: string;
+  preferredDays?: string[];
+  benefits?: string[];
+  posture?: string;
+  level?: string;
+  isPriorityPick?: boolean;
+  lyrics?: string;
   mimeType: string;
   extension: string;
   driveFileId: string;

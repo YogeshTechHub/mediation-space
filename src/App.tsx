@@ -29,9 +29,14 @@ import {
 } from './services/syncStore';
 import { Navigation, type NavTab } from './components/Navigation';
 import { PackDetailModal } from './components/PackDetailModal';
-import { AudioPlayer, type ActivePlayback } from './components/AudioPlayer';
+import {
+  AudioPlayer,
+  type ActivePlayback,
+  type PlayTrackOptions,
+} from './components/AudioPlayer';
 import { TodayPage } from './pages/TodayPage';
 import { ExplorePage } from './pages/ExplorePage';
+import { VethathiriPage } from './pages/VethathiriPage';
 import { SleepPage } from './pages/SleepPage';
 import { MusicPage } from './pages/MusicPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -57,6 +62,7 @@ export function App() {
   );
   const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [isLooping, setIsLooping] = useState(false);
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
 
   const uid = authSession.user?.uid ?? null;
@@ -109,8 +115,21 @@ export function App() {
     [offlineMap],
   );
 
-  const handlePlayTrack = useCallback((track: CatalogTrack, item: CatalogItem) => {
-    setActivePlayback({ track, item });
+  const handlePlayTrack = useCallback(
+    (track: CatalogTrack, item: CatalogItem, options?: PlayTrackOptions) => {
+      setActivePlayback({
+        track,
+        item,
+        nightMode: options?.nightMode,
+      });
+      setIsLooping(Boolean(options?.loop));
+    },
+    [],
+  );
+
+  const handlePlayLocalTrack = useCallback((playback: ActivePlayback) => {
+    setActivePlayback(playback);
+    setIsLooping(false);
   }, []);
 
   const handleDownloadTrack = useCallback(
@@ -224,6 +243,17 @@ export function App() {
             />
           )}
 
+          {activeTab === 'vethathiri' && (
+            <VethathiriPage
+              completedTrackIds={syncState.completedTrackIds}
+              currentTrackId={activePlayback?.track.id}
+              offlineMap={offlineMap}
+              onPlayTrack={handlePlayTrack}
+              onDownloadTrack={handleDownloadTrack}
+              onRemoveTrackOffline={handleRemoveTrackOffline}
+            />
+          )}
+
           {activeTab === 'sleep' && (
             <SleepPage
               completedTrackIds={syncState.completedTrackIds}
@@ -233,13 +263,14 @@ export function App() {
               onSetSleepTimer={setSleepTimerMinutes}
               onPlayTrack={handlePlayTrack}
               onOpenPack={setSelectedPack}
+              onNavigateVethathiri={() => setActiveTab('vethathiri')}
             />
           )}
 
           {activeTab === 'music' && (
             <MusicPage
               onPlayTrack={handlePlayTrack}
-              onPlayLocalTrack={setActivePlayback}
+              onPlayLocalTrack={handlePlayLocalTrack}
               onOpenPack={setSelectedPack}
             />
           )}
@@ -282,7 +313,12 @@ export function App() {
         defaultNightMode={isSleepNightMode}
         reducedMotion={syncState.preferences.reducedMotion}
         sleepTimerMinutes={sleepTimerMinutes}
-        onClose={() => setActivePlayback(null)}
+        isLooping={isLooping}
+        onToggleLoop={() => setIsLooping((prev) => !prev)}
+        onClose={() => {
+          setActivePlayback(null);
+          setIsLooping(false);
+        }}
         onSelectTrack={handlePlayTrack}
         onMarkComplete={handleMarkComplete}
         onSaveResume={handleSaveResume}

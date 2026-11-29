@@ -1,7 +1,7 @@
 {
   "stats": {
-    "totalFolders": 89,
-    "totalFiles": 929,
+    "totalFolders": 90,
+    "totalFiles": 941,
     "bySection": {
       "packs": {
         "folders": 53,
@@ -27,12 +27,16 @@
         "folders": 0,
         "files": 77
       },
+      "vethathiri": {
+        "folders": 1,
+        "files": 12
+      },
       "music": {
         "folders": 0,
         "files": 0
       }
     },
-    "generatedAt": "2026-11-29T03:44:45.886632+00:00",
+    "generatedAt": "2026-11-29T16:37:04.694366+00:00",
     "targetRootId": "1skt1YbYk-P_0mpd505SuzhxJJhUi1BqW"
   },
   "sections": {
@@ -11568,6 +11572,332 @@
           "animations",
           "video",
           "work-performance"
+        ]
+      }
+    ],
+    "vethathiri": [
+      {
+        "id": "1-j4FfHAe9hDtgD0CUBJJN_Lr12KmGT2G",
+        "title": "Vethathiri Maharishi Meditation",
+        "section": "vethathiri",
+        "category": "SKY Yoga & Thavam",
+        "description": "Authentic Simplified Kundalini Yoga (SKY) guided meditations, Body Relaxation, Simplified Physical Exercises, and Universal Prayer (Ellam Valla Deivam) by Yogiraj Vethathiri Maharishi.",
+        "colorPalette": {
+          "primary": "#B45309",
+          "secondary": "#FDE68A",
+          "accent": "#D97706",
+          "background": "#FFFBEB",
+          "text": "#292524"
+        },
+        "tracks": [
+          {
+            "id": "17AXTzDXZ5dVXrXNcjsTe-zOnPH7_FKp5",
+            "name": "Body Relaxation By vethathri Maharishi.mp3",
+            "title": "Body Relaxation (Udal Thalarthal)",
+            "mimeType": "audio/mpeg",
+            "extension": "mp3",
+            "driveFileId": "17AXTzDXZ5dVXrXNcjsTe-zOnPH7_FKp5",
+            "order": 1,
+            "sizeBytes": 44692333,
+            "tamilTitle": "உடல் தளர்த்தல் பயிற்சி",
+            "description": "Guided autosuggestion body-scan by Yogiraj Vethathiri Maharishi that moves awareness systematically from toes to crown, relaxing muscles, nerves, internal organs, and brain cells while evenly distributing bio-magnetism.",
+            "recommendedTiming": "Bedtime / Before Sleep (also post-exercise or anytime for acute stress/fatigue)",
+            "preferredDays": [
+              "Daily"
+            ],
+            "benefits": [
+              "Induces parasympathetic hypometabolic rest and relieves insomnia",
+              "Lowers blood pressure and heart rate naturally",
+              "Rests overworked brain cells and evenly distributes bio-magnetism"
+            ],
+            "posture": "Lie flat on your back (Shavasana), arms and legs slightly apart, palms facing up, eyes gently closed on a flat mat or bed.",
+            "level": "Beginner / All Levels",
+            "isPriorityPick": true,
+            "durationSeconds": 1110
+          },
+          {
+            "id": "1GR7KX4p_5xTGCktJnT4kKwmULjs0KoxS",
+            "name": "01-Akinai-Thavam.m4a",
+            "title": "01 · Agna Thavam (Third-Eye Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1GR7KX4p_5xTGCktJnT4kKwmULjs0KoxS",
+            "order": 2,
+            "sizeBytes": 27425845,
+            "tamilTitle": "ஆக்கினை தவம்",
+            "description": "The foundational SKY meditation focusing the mind on the Agna chakra (point between the eyebrows) to awaken Kundalini awareness, observe thoughts, and gently lower brainwave frequency from Beta (14–40 Hz) to Alpha (8–13 Hz).",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM) or Evening (6:30 PM) on an empty/light stomach",
+            "preferredDays": [
+              "Daily"
+            ],
+            "benefits": [
+              "Sharpens concentration and mental clarity",
+              "Calms anger, anxiety, and emotional restlessness",
+              "Builds core Kundalini awareness before advancing to higher thavams"
+            ],
+            "posture": "Sit cross-legged (Sukhasana/Padmasana) or upright in a chair with spine straight, hands in lap, eyes closed. Avoid within 2–3 hrs of a heavy meal.",
+            "level": "Beginner (Foundation)",
+            "durationSeconds": 1695
+          },
+          {
+            "id": "15qIzE8VbM54rdEvpfUE1UKxn8-wzi3ss",
+            "name": "02-Thuriya-Thavam-துரிய-தவம.m4a",
+            "title": "02 · Thuriya Thavam (Crown Center Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "15qIzE8VbM54rdEvpfUE1UKxn8-wzi3ss",
+            "order": 3,
+            "sizeBytes": 26316001,
+            "tamilTitle": "துரிய தவம்",
+            "description": "Elevates life-force awareness from Agna to the crown (Sahasradara / Brahmarandhra), radiating gentle wavelike bio-magnetic awareness across the brain to awaken dormant cells and expand consciousness.",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM) or Evening (6:30 PM) on an empty stomach",
+            "preferredDays": [
+              "Monday",
+              "Daily (post-Agna)"
+            ],
+            "benefits": [
+              "Enhances memory, intellect, and willpower",
+              "Deepens inner stillness and mental clarity",
+              "Reduces Beta agitation into deep Alpha and Theta waves"
+            ],
+            "posture": "Upright seated meditation posture, spine erect, light or empty stomach.",
+            "level": "Intermediate",
+            "durationSeconds": 1626
+          },
+          {
+            "id": "1vOA5o8KeGMcB_mDwYIbQCSpS_2AhkWOg",
+            "name": "03 Thuriyatheetha Thavam  (துரியதீத தவம்).mp3",
+            "title": "03 · Thuriyatheetha Thavam (Beyond-Crown Meditation)",
+            "mimeType": "audio/mpeg",
+            "extension": "mp3",
+            "driveFileId": "1vOA5o8KeGMcB_mDwYIbQCSpS_2AhkWOg",
+            "order": 4,
+            "sizeBytes": 71047530,
+            "tamilTitle": "துரியாதீத தவம்",
+            "description": "Advanced meditation transcending the crown center to merge individual soul-consciousness with Absolute Space (Universal Consciousness), clearing deep karmic and genetic imprints when paired with introspection.",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM) or Evening (6:30 PM) in a quiet, uninterrupted environment",
+            "preferredDays": [
+              "Sunday",
+              "Tuesday",
+              "Saturday"
+            ],
+            "benefits": [
+              "Guides brainwaves toward deep restorative Delta-range stillness",
+              "Dissolves ego boundaries and clears deep genetic imprints",
+              "Fosters profound peace and cosmic awareness"
+            ],
+            "posture": "Seated erect on an empty stomach; recommended after mastering Agna and Thuriya.",
+            "level": "Advanced",
+            "durationSeconds": 1775
+          },
+          {
+            "id": "1KRkQN4P7ixCKn6HVn1yqI4im1KcXWQmq",
+            "name": "04_Painjathiria_Thavam_Before_Lunch_பஞ_சேந_திரிய_தவம.m4a",
+            "title": "04 · Panchendriya Thavam (Five Senses Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1KRkQN4P7ixCKn6HVn1yqI4im1KcXWQmq",
+            "order": 5,
+            "sizeBytes": 25279791,
+            "tamilTitle": "பஞ்சேந்திரிய தவம்",
+            "description": "Directs bio-magnetic awareness sequentially across the five sensory organs (skin, tongue, nose, eyes, ears) to harmonize sensory impulses, curb over-indulgence, and conserve vital energy.",
+            "recommendedTiming": "Before Lunch (~11:30 AM–1:00 PM on an empty stomach), or Morning/Evening before meals",
+            "preferredDays": [
+              "Wednesday"
+            ],
+            "benefits": [
+              "Prevents sensory burnout and emotional dissipation",
+              "Builds self-discipline and willpower",
+              "Strengthens sensory health and mind-body control"
+            ],
+            "posture": "Seated upright on an empty stomach (crucial before lunch—never right after eating).",
+            "level": "Intermediate",
+            "durationSeconds": 1562
+          },
+          {
+            "id": "1S1wHM61LmevnZUnYTsxv85nLr_BNrKF8",
+            "name": "05-Onbathumaiya-Thavam.m4a",
+            "title": "05 · Onbathu Maiya Thavam (Nine-Center Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1S1wHM61LmevnZUnYTsxv85nLr_BNrKF8",
+            "order": 6,
+            "sizeBytes": 28282089,
+            "tamilTitle": "ஒன்பது மைய தவம்",
+            "description": "Guides focus sequentially through 9 vital psycho-energetic hubs—Mooladhara, Swadhisthana, Manipuraka, Anahata, Vishuddhi, Agna, Thuriya, Shakthi Kalam, and Shiva Kalam—aligning body, endocrine glands, and cosmos.",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM) or Evening (6:30 PM) on an empty stomach",
+            "preferredDays": [
+              "Weekly / Satsang",
+              "Full Moon / New Moon",
+              "Weekend"
+            ],
+            "benefits": [
+              "Regulates endocrine gland secretions",
+              "Supports healthy blood pressure, pulse, and BMI",
+              "Sharpens intellect and harmonizes relationships"
+            ],
+            "posture": "Seated upright with steady, unhurried breathing.",
+            "level": "Intermediate / Advanced",
+            "durationSeconds": 1748
+          },
+          {
+            "id": "1t5wlwebEuJPHsfcff7n56U-KcvIfMmdf",
+            "name": "06-Panchabootha-Navagraha-Thavam.m4a",
+            "title": "06 · Panchabootha Navagraha Thavam (Five Elements & Nine Planets)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1t5wlwebEuJPHsfcff7n56U-KcvIfMmdf",
+            "order": 7,
+            "sizeBytes": 21611740,
+            "tamilTitle": "பஞ்சபூத நவக்கிரக தவம்",
+            "description": "Cosmic harmonization meditation attuning individual bio-magnetism with the Five Elements (Panchabootha: Earth, Water, Fire, Air, Space) and Nine Planetary influences (Navagraha).",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM) or Evening (6:30 PM) on an empty stomach",
+            "preferredDays": [
+              "Thursday",
+              "Full Moon (Pournami)",
+              "New Moon (Amavasya)"
+            ],
+            "benefits": [
+              "Neutralizes emotional and lunar tides",
+              "Harmonizes elemental imbalances in body and mind",
+              "Converts planetary and cosmic friction into positive vitality"
+            ],
+            "posture": "Seated upright facing north or east in a calm space.",
+            "level": "Intermediate / Advanced",
+            "durationSeconds": 1336
+          },
+          {
+            "id": "1v-tZmrOVOW-mZMlzeWIIkrhZx6D9_Bgu",
+            "name": "07-Nithyananda-Thavam.m4a",
+            "title": "07 · Nithyananda Thavam (Eternal Bliss Cellular Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1v-tZmrOVOW-mZMlzeWIIkrhZx6D9_Bgu",
+            "order": 8,
+            "sizeBytes": 11294749,
+            "tamilTitle": "நித்யானந்த தவம்",
+            "description": "Deeply cooling, restorative meditation (Nithya = eternal, Ananda = bliss) that radiates harmonized bio-magnetic energy throughout every organ and cell of the body to anchor lasting inner joy.",
+            "recommendedTiming": "Early Morning (5:00–6:00 AM), Evening (6:30 PM), or Midday/Pre-rest reset on a light stomach",
+            "preferredDays": [
+              "Weekly / Weekend",
+              "Anytime for cellular cooling"
+            ],
+            "benefits": [
+              "Cools excess mental and energetic heat",
+              "Revitalizes body cells and internal organs",
+              "Cultivates unconditional joy independent of external events"
+            ],
+            "posture": "Seated upright (or relaxed seated posture) with a gentle smile and eyes closed.",
+            "level": "Advanced",
+            "durationSeconds": 698
+          },
+          {
+            "id": "169AVu2wDz_E335Vvb0LwBFmcn-AloYDl",
+            "name": "08-Shanthi-Thavam.m4a",
+            "title": "08 · Shanthi Thavam (Peace & Grounding Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "169AVu2wDz_E335Vvb0LwBFmcn-AloYDl",
+            "order": 9,
+            "sizeBytes": 15307706,
+            "tamilTitle": "சாந்தி தவம்",
+            "description": "Grounding meditation at the Mooladhara (root center at base of spine) designed to bring excess upward energy and heat down from the head, storing vital force safely in the body's battery.",
+            "recommendedTiming": "Evening (6:30 PM) or Morning, whenever feeling head-heavy, tense, or over-stimulated",
+            "preferredDays": [
+              "Friday",
+              "2x Weekly (paired with crown practices)"
+            ],
+            "benefits": [
+              "Relieves headaches and excess heat from intense meditation",
+              "Converts mental energy into physical vitality",
+              "Lowers stress and promotes deep grounding"
+            ],
+            "posture": "Seated upright, steady breath, empty or light stomach.",
+            "level": "Beginner / Grounding",
+            "durationSeconds": 946
+          },
+          {
+            "id": "16_K8omMAEIk_KRB32LNpllamlAZu4Atx",
+            "name": "09-Irainilai-Thavam.m4a",
+            "title": "09 · Irainilai Thavam (Divine State / Absolute Space Meditation)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "16_K8omMAEIk_KRB32LNpllamlAZu4Atx",
+            "order": 10,
+            "sizeBytes": 16854503,
+            "tamilTitle": "இறைநிலை தவம்",
+            "description": "The pinnacle SKY meditation—dissolving individual mind-waves into formless, all-pervading Absolute Space (Irainilai / Pure Consciousness) to realize oneness with the Divine.",
+            "recommendedTiming": "Early Morning (Brahma Muhurta / 5:00–6:00 AM) or Quiet Evening (6:30 PM)",
+            "preferredDays": [
+              "Advanced Practice",
+              "Weekend Satsang"
+            ],
+            "benefits": [
+              "Dissolves ego-consciousness into universal stillness",
+              "Brings supreme equanimity and philosophical clarity",
+              "Deepens spiritual liberation (Arivu Mulumai)"
+            ],
+            "posture": "Seated upright in stillness on an empty stomach.",
+            "level": "Advanced (Pinnacle)",
+            "durationSeconds": 1042
+          },
+          {
+            "id": "1zQE8O3Ni8Zoqgt0ubqkmT_QvAl-QYoMu",
+            "name": "Sky-yoga-exercises-Audio-Guide-Iraithedal.m4a",
+            "title": "SKY Simplified Physical Exercises Audio Guide (Iraithedal)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1zQE8O3Ni8Zoqgt0ubqkmT_QvAl-QYoMu",
+            "order": 11,
+            "sizeBytes": 43689977,
+            "tamilTitle": "எளியமுறை உடற்பயிற்சி வழிகாட்டி (இறைத்தேடல்)",
+            "description": "Complete 45-minute guided audio companion for Vethathiri Maharishi's Simplified Physical Exercises—Hand, Leg (with foot reflexology), Neuro-Muscular Breathing, Eye exercises, Kapalabhati, Makarasana, Acupressure, and Body Relaxation—regulating blood, heat, air, energy, and bio-magnetism.",
+            "recommendedTiming": "Early Morning (5:30–7:00 AM) or Evening before dinner on an empty stomach",
+            "preferredDays": [
+              "Daily"
+            ],
+            "benefits": [
+              "Improves joint mobility, lung capacity, spine flexibility, and vision",
+              "Supports healthy digestion and neuro-muscular tone",
+              "Regulates blood, heat, air, and bio-magnetic circulation"
+            ],
+            "posture": "Standing, seated, and lying on a yoga mat with comfortable clothing and space to stretch arms and legs.",
+            "level": "Beginner / All Levels",
+            "durationSeconds": 2700
+          },
+          {
+            "id": "1ZGMtOFillSCt9eFGGOK6v2ebFGPfRgbg",
+            "name": "எல_லாம_வல_ல_தெய_வம_vethathiri_maharishi_வேதாத_திரியகல_வி.m4a",
+            "title": "Ellam Valla Deivam (Universal Prayer / Irai Vanakkam)",
+            "mimeType": "audio/mp4",
+            "extension": "m4a",
+            "driveFileId": "1ZGMtOFillSCt9eFGGOK6v2ebFGPfRgbg",
+            "order": 12,
+            "sizeBytes": 2623368,
+            "tamilTitle": "எல்லாம் வல்ல தெய்வமது (இறை வணக்கம்)",
+            "description": "Vethathiri Maharishi's iconic 4-stanza Tamil philosophical invocation reminding seekers to realize the omnipresent Divine through self-inquiry (Iraithedal) rather than blind dogma—recognizing the atomic force, life, and consciousness within as one with the Absolute.",
+            "recommendedTiming": "Any time immediately before meditation, exercises, or study (2m 42s tune-up)",
+            "preferredDays": [
+              "Daily"
+            ],
+            "benefits": [
+              "Shifts mindset from ego/body-consciousness to cosmic oneness in under 3 minutes",
+              "Inspires rational self-inquiry (Suyamai Sindhithey Thelivai)",
+              "Traditional opening invocation for SKY Yoga practice"
+            ],
+            "posture": "Seated calmly with hands folded or resting in lap before starting a session.",
+            "level": "All Levels (Invocation)",
+            "lyrics": "தமிழ் வரிகள் (Tamil Lyrics):\nஎல்லாம் வல்ல தெய்வமது எங்கும் உள்ளது நீக்கமற\nசொல்லால் மட்டும் நம்பாதே சுயமாய்ச் சிந்தித்தே தெளிவாய்\nவல்லாய் உடலில் இயக்கமவன் வாழ்வில் உயிரில் அறிவும் அவன்\nகல்லார் கற்றார் செயல் விளைவாய்க் காணும் இன்ப துன்பமவன்\n\nஅவனின் இயக்கம் அணுவாற்றல் அணுவின் கூட்டுப் பக்குவம் நீ\nஅவனில் தான் நீ; உன்னில் அவன்; அவன் யார்? நீயார்? பிரிவேது?\n\nஅவனை மறந்தால் நீ சிறியோன்; அவனை அறிந்தால் நீ பெரியோன்\nஅவன் நீ ஒன்றாய் அறிந்த இடம் அறிவு முழுமை அது முக்தி!\n\nEnglish Meaning & Transliteration:\n1. Ellam valla deivamadhu engum ulladhu neekkamara\n   Sollal mattum nambaadhey, suyamai sindhitthey thelivai\n   -> The all-powerful Divine pervades everywhere without any gap. Do not accept it merely on others' words; reflect independently and attain clarity.\n2. Vallaai udalil iyakkamavan, vaazhvil uyiril arivumavan\n   Kallaar katraar seyal vilaivaay, kaanum inba thunbamavan\n   -> It is the dynamic force within the body and the consciousness within life; it manifests as the joy and sorrow experienced from the deeds of both the unlettered and the learned.\n3. Avanin iyakkam anuvaatral, anuvin koottu pakkuvam nee\n   Avanil thaan nee; unnil avan; avan yaar? neeyaar? pirivedhu?\n   -> Its movement is atomic energy, and you are the matured harmony of atoms. You exist in the Divine and the Divine exists in you—who is It, who are you, and what separation can exist?\n4. Avanai marandhaal nee siriyon; avanai arindhaal nee periyon\n   Avan nee ondraay arindha idam, arivu mulumai adhu mukthi!\n   -> Forget the Divine and you live small; realize the Divine and you become expansive. Where \"It\" and \"you\" are realized as One, that perfection of consciousness is Liberation (Mukthi).",
+            "durationSeconds": 162
+          }
+        ],
+        "trackCount": 12,
+        "tags": [
+          "vethathiri",
+          "sky-yoga",
+          "thavam",
+          "body-relaxation",
+          "tamil"
         ]
       }
     ],

@@ -4,17 +4,20 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
   Loader2,
   Moon,
   Pause,
   Play,
+  Repeat,
   RotateCcw,
   RotateCw,
   SkipBack,
   SkipForward,
   Sun,
   Timer,
+  UserCheck,
   X,
 } from 'lucide-react';
 import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/catalog';
@@ -26,10 +29,16 @@ import {
 import { formatTime, getTrackDisplayTitle, isVideoTrack } from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
 
+export interface PlayTrackOptions {
+  loop?: boolean;
+  nightMode?: boolean;
+}
+
 export interface ActivePlayback {
   track: CatalogTrack;
   item: CatalogItem;
   localObjectUrl?: string;
+  nightMode?: boolean;
 }
 
 interface AudioPlayerProps {
@@ -41,6 +50,8 @@ interface AudioPlayerProps {
   defaultNightMode: boolean;
   reducedMotion: boolean;
   sleepTimerMinutes: number | null;
+  isLooping: boolean;
+  onToggleLoop: () => void;
   onClose: () => void;
   onSelectTrack: (track: CatalogTrack, item: CatalogItem) => void;
   onMarkComplete: (trackId: string, packId: string, durationSeconds: number) => void;
@@ -59,6 +70,8 @@ export function AudioPlayer({
   defaultNightMode,
   reducedMotion,
   sleepTimerMinutes,
+  isLooping,
+  onToggleLoop,
   onClose,
   onSelectTrack,
   onMarkComplete,
@@ -101,12 +114,21 @@ export function AudioPlayer({
   const isDownloaded = track ? offlineMap[track.id]?.status === 'downloaded' : false;
 
   useEffect(() => {
-    setPlayerNightMode(defaultNightMode || item?.section === 'sleep');
-  }, [defaultNightMode, item?.section]);
+    setPlayerNightMode(
+      Boolean(playback?.nightMode) || defaultNightMode || item?.section === 'sleep',
+    );
+  }, [playback?.nightMode, defaultNightMode, item?.section]);
 
   const getActiveMediaElement = useCallback((): HTMLMediaElement | null => {
     return isVideo ? videoRef.current : audioRef.current;
   }, [isVideo]);
+
+  useEffect(() => {
+    const el = getActiveMediaElement();
+    if (el) {
+      el.loop = isLooping;
+    }
+  }, [isLooping, mediaUrl, getActiveMediaElement]);
 
   // Resolve URL whenever track changes
   useEffect(() => {
@@ -293,6 +315,14 @@ export function AudioPlayer({
   };
 
   const handleEnded = () => {
+    if (isLooping) {
+      const dur = duration || track.durationSeconds || 60;
+      if (autoCompletedRef.current !== track.id && !isCompleted) {
+        autoCompletedRef.current = track.id;
+        onMarkComplete(track.id, item.id, dur);
+      }
+      return;
+    }
     setIsPlaying(false);
     const dur = duration || track.durationSeconds || 60;
     if (autoCompletedRef.current !== track.id && !isCompleted) {
@@ -327,6 +357,7 @@ export function AudioPlayer({
         <audio
           ref={audioRef}
           src={mediaUrl ?? undefined}
+          loop={isLooping}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
@@ -374,6 +405,7 @@ export function AudioPlayer({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold truncate">
                   {getTrackDisplayTitle(track)}
+                  {track.tamilTitle ? ` • ${track.tamilTitle}` : ''}
                 </p>
                 <p
                   className={`text-xs truncate ${
@@ -386,6 +418,23 @@ export function AudioPlayer({
             </button>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleLoop}
+                aria-label={isLooping ? 'Disable repeat loop' : 'Enable repeat loop'}
+                aria-pressed={isLooping}
+                title={isLooping ? '1-track repeat ON' : 'Repeat 1 track'}
+                className={`p-2 rounded-xl transition-colors ${
+                  isLooping
+                    ? 'bg-violet-500/20 text-violet-500 dark:text-violet-300'
+                    : playerNightMode
+                      ? 'text-slate-400 hover:bg-slate-800'
+                      : 'text-stone-500 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Repeat className="w-4 h-4" />
+              </button>
+
               <button
                 type="button"
                 onClick={togglePlayPause}
@@ -484,6 +533,7 @@ export function AudioPlayer({
                   src={mediaUrl ?? undefined}
                   controls
                   playsInline
+                  loop={isLooping}
                   className="w-full max-h-[45vh] object-contain"
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
@@ -502,11 +552,20 @@ export function AudioPlayer({
               />
             )}
 
-            <div className="mt-6 text-center max-w-md px-4">
+            <div className="mt-5 text-center max-w-md px-4">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
                 {getTrackDisplayTitle(track)}
               </h2>
-              <div className="mt-2 flex items-center justify-center gap-2 text-xs">
+              {track.tamilTitle && (
+                <p
+                  className={`mt-1 text-sm font-medium ${
+                    playerNightMode ? 'text-amber-300/90' : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {track.tamilTitle}
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs">
                 <span
                   className={`px-2.5 py-0.5 rounded-full font-medium ${
                     sourceType === 'offline'
@@ -524,6 +583,12 @@ export function AudioPlayer({
                         ? 'Google Drive'
                         : 'Streaming'}
                 </span>
+                {isLooping ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-medium">
+                    <Repeat className="w-3.5 h-3.5" />
+                    Loop On
+                  </span>
+                ) : null}
                 {sleepTimerMinutes ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 font-medium">
                     <Timer className="w-3.5 h-3.5" />
@@ -531,6 +596,33 @@ export function AudioPlayer({
                   </span>
                 ) : null}
               </div>
+
+              {(track.recommendedTiming || track.posture) && (
+                <div
+                  className={`mt-3 text-left rounded-2xl p-3 text-xs space-y-1.5 border ${
+                    playerNightMode
+                      ? 'bg-slate-900/75 border-slate-800 text-slate-300'
+                      : 'bg-white/75 dark:bg-slate-900/60 border-stone-200/80 dark:border-slate-800 text-stone-700 dark:text-slate-300'
+                  }`}
+                >
+                  {track.recommendedTiming && (
+                    <p className="flex items-start gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+                      <span>
+                        <strong>Best Time:</strong> {track.recommendedTiming}
+                      </span>
+                    </p>
+                  )}
+                  {track.posture && (
+                    <p className="flex items-start gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500" />
+                      <span>
+                        <strong>Posture:</strong> {track.posture}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               {errorMsg && (
                 <p className="mt-3 text-xs text-rose-500 bg-rose-500/10 px-3 py-2 rounded-xl">
@@ -639,8 +731,25 @@ export function AudioPlayer({
               </button>
             </div>
 
-            {/* Bottom Actions: Mark Complete & Offline Download */}
-            <div className="flex items-center justify-between gap-3 pt-2">
+            {/* Bottom Actions: Repeat/Loop, Mark Complete & Offline Download */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={onToggleLoop}
+                aria-pressed={isLooping}
+                aria-label={isLooping ? 'Disable repeat loop' : 'Enable repeat loop'}
+                className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold border transition-colors ${
+                  isLooping
+                    ? 'border-violet-500/50 bg-violet-500/20 text-violet-300'
+                    : playerNightMode
+                      ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-stone-50'
+                }`}
+              >
+                <Repeat className="w-4 h-4" />
+                <span>{isLooping ? 'Loop On' : 'Repeat'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() =>

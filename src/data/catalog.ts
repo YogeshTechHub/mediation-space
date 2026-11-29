@@ -11,6 +11,7 @@ export function getAllCatalogItems(): CatalogItem[] {
     'kids',
     'minis',
     'animations',
+    'vethathiri',
     'music',
   ];
   return sections.flatMap((section) => catalog.sections[section] ?? []);

@@ -34,9 +34,9 @@ function createMockLocalStorage() {
 }
 
 describe('catalog.json integrity', () => {
-  it('contains exact total stats: 89 folders and 929 files', () => {
-    expect(catalog.stats.totalFolders).toBe(89);
-    expect(catalog.stats.totalFiles).toBe(929);
+  it('contains exact total stats: 90 folders and 941 files', () => {
+    expect(catalog.stats.totalFolders).toBe(90);
+    expect(catalog.stats.totalFiles).toBe(941);
 
     const sections: CatalogSection[] = [
       'packs',
@@ -45,6 +45,7 @@ describe('catalog.json integrity', () => {
       'kids',
       'minis',
       'animations',
+      'vethathiri',
       'music',
     ];
 
@@ -62,9 +63,38 @@ describe('catalog.json integrity', () => {
       }
     }
 
-    expect(statsFolders).toBe(89);
-    expect(statsFiles).toBe(929);
-    expect(countedFiles).toBe(929);
+    expect(statsFolders).toBe(90);
+    expect(statsFiles).toBe(941);
+    expect(countedFiles).toBe(941);
+  });
+
+  it('includes the Vethathiri Maharishi Meditation collection with 12 enriched tracks and #1 priority pick', () => {
+    const vethathiri = catalog.sections.vethathiri;
+    expect(vethathiri).toHaveLength(1);
+    expect(catalog.stats.bySection.vethathiri).toEqual({ folders: 1, files: 12 });
+
+    const collection = vethathiri[0];
+    expect(collection.tracks).toHaveLength(12);
+
+    const firstTrack = collection.tracks[0];
+    expect(firstTrack.order).toBe(1);
+    expect(firstTrack.name).toBe('Body Relaxation By vethathri Maharishi.mp3');
+    expect(firstTrack.isPriorityPick).toBe(true);
+    expect(firstTrack.driveFileId).toBe('17AXTzDXZ5dVXrXNcjsTe-zOnPH7_FKp5');
+
+    for (const track of collection.tracks) {
+      expect(typeof track.recommendedTiming).toBe('string');
+      expect(track.recommendedTiming?.trim().length).toBeGreaterThan(0);
+
+      expect(Array.isArray(track.preferredDays)).toBe(true);
+      expect(track.preferredDays?.length).toBeGreaterThan(0);
+
+      expect(Array.isArray(track.benefits)).toBe(true);
+      expect(track.benefits?.length).toBeGreaterThan(0);
+
+      expect(typeof track.posture).toBe('string');
+      expect(track.posture?.trim().length).toBeGreaterThan(0);
+    }
   });
 
   it('has valid driveFileId values on every track and an empty music array ready for future bunches', () => {
