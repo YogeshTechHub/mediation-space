@@ -1,4 +1,11 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+def pkgJson = new JsonSlurper().parse(file('../../package.json'))
+def rawAppVersion = (pkgJson.version ?: '1.0.0').toString().trim()
+def verParts = rawAppVersion.tokenize('.')
+def cleanAppVersion = (verParts.size() == 3 && verParts[2] == '0') ? "${verParts[0]}.${verParts[1]}" : rawAppVersion
 
 android {
     namespace "com.yogesh.mediationspace"
@@ -9,7 +16,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         def releaseBuild = (project.findProperty('releaseBuildNumber') ?: '1').toInteger()
         versionCode = releaseBuild
-        versionName = "1.0.${releaseBuild}"
+        versionName = cleanAppVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

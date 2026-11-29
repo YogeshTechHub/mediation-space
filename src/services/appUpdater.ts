@@ -7,8 +7,18 @@ export const GITHUB_LATEST_RELEASE_API =
 export const APK_LATEST_DOWNLOAD_URL =
   'https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk';
 
+export function formatCleanVersion(rawVersion: string | null | undefined): string {
+  const raw = rawVersion?.trim();
+  if (!raw) return '1.0';
+  const parts = raw.split('.');
+  if (parts.length === 3 && parts[2] === '0') {
+    return `${parts[0]}.${parts[1]}`;
+  }
+  return raw;
+}
+
 export function getBundledAppVersion(): { version: string; build: string } {
-  const version = import.meta.env.VITE_APP_VERSION?.trim() || '1.0.0';
+  const version = formatCleanVersion(import.meta.env.VITE_APP_VERSION);
   const build = import.meta.env.VITE_BUILD_NUMBER?.trim() || 'local';
   return { version, build };
 }
@@ -18,7 +28,7 @@ export function formatAppVersionLabel(
   build?: string | number | null,
 ): string {
   const bundled = getBundledAppVersion();
-  const ver = version?.trim() || bundled.version;
+  const ver = version?.trim() ? formatCleanVersion(version) : bundled.version;
   const bld = build !== undefined && build !== null ? String(build).trim() : bundled.build;
   return bld && bld !== 'local' ? `v${ver} (Build #${bld})` : `v${ver}`;
 }

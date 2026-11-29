@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatAppVersionLabel,
+  formatCleanVersion,
   isNewerBuildAvailable,
   parseReleaseBuildNumber,
 } from '../src/services/appUpdater';
@@ -21,8 +22,12 @@ describe('appUpdater version comparison', () => {
     expect(isNewerBuildAvailable(8, null)).toBe(false);
   });
 
-  it('formats version and build labels cleanly', () => {
-    expect(formatAppVersionLabel('1.0.10', 10)).toBe('v1.0.10 (Build #10)');
-    expect(formatAppVersionLabel('1.0.0', 'local')).toBe('v1.0.0');
+  it('formats major versions rounded off and minor versions with points', () => {
+    expect(formatCleanVersion('1.0.0')).toBe('1.0');
+    expect(formatCleanVersion('2.0.0')).toBe('2.0');
+    expect(formatCleanVersion('1.1.0')).toBe('1.1');
+    expect(formatCleanVersion('1.2.3')).toBe('1.2.3');
+    expect(formatAppVersionLabel('1.1.0', 11)).toBe('v1.1 (Build #11)');
+    expect(formatAppVersionLabel('2.0.0', 'local')).toBe('v2.0');
   });
 });

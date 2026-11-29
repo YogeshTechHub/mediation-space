@@ -46,6 +46,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Resolve app version
+        id: app_version
+        run: |
+          ver=$(node -e "const v=require('./package.json').version.trim().split('.'); console.log(v.length===3&&v[2]==='0'?v[0]+'.'+v[1]:v.join('.'))")
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
       - name: Build web bundle
         env:
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
@@ -56,7 +62,7 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_GOOGLE_DRIVE_API_KEY: ${{ secrets.VITE_GOOGLE_DRIVE_API_KEY }}
           VITE_BASE_PATH: './'
-          VITE_APP_VERSION: 1.0.${{ github.run_number }}
+          VITE_APP_VERSION: ${{ steps.app_version.outputs.version }}
           VITE_BUILD_NUMBER: ${{ github.run_number }}
         run: npm run build
 
@@ -117,10 +123,11 @@ jobs:
         run: |
           set -euo pipefail
           tag="android-$GITHUB_RUN_NUMBER"
+          ver="${{ steps.app_version.outputs.version }}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" Meditation-Space.apk --clobber
           else
             gh release create "$tag" Meditation-Space.apk --target "$GITHUB_SHA" \
-              --title "Meditation Space v1.0.$GITHUB_RUN_NUMBER (android-$GITHUB_RUN_NUMBER)" \
-              --notes "Signed Android installer — Version 1.0.$GITHUB_RUN_NUMBER (Build #$GITHUB_RUN_NUMBER)." --latest
+              --title "Meditation Space v$ver (android-$GITHUB_RUN_NUMBER)" \
+              --notes "Signed Android installer — Version v$ver (Build #$GITHUB_RUN_NUMBER)." --latest
           fi

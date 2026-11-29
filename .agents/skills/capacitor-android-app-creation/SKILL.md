@@ -36,6 +36,10 @@ Use this skill whenever building, debugging, or shipping a Capacitor Android APK
 - Store `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` as GitHub Actions secrets.
 - Always keep using the **exact same keystore** for future updates; changing keys prevents users from upgrading over an installed APK.
 - Assign a numeric `versionCode` in `android/app/build.gradle` before Gradle configuration and verify the final APK with `apksigner verify --verbose`.
+- **App Versioning Convention (`package.json` is the single source of truth):**
+  - **Major changes:** rounded off (`2.0.0` -> `v2.0`, `3.0.0` -> `v3.0`).
+  - **Minor changes:** incremented with points (`1.1.0` -> `v1.1`, `1.2.0` -> `v1.2`, `1.2.1` -> `v1.2.1`).
+  - Both Android `versionName` (`android/app/build.gradle`) and Web `VITE_APP_VERSION` read cleanly from `package.json`, while Android `versionCode` increments per CI build (`GITHUB_RUN_NUMBER`).
 
 ## 3. Hardware Back Button
 - Install `@capacitor/app` and register `App.addListener('backButton', ...)` in `App.tsx`.
