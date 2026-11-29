@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Award,
   Bell,
@@ -95,6 +96,8 @@ export function ProfilePage({
   onClearAllOffline,
 }: ProfilePageProps) {
   const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const isNativeAndroid = Capacitor.isNativePlatform();
 
   const downloadedTracks = useMemo(
     () => Object.values(offlineMap).filter((r) => r.status === 'downloaded'),
@@ -123,9 +126,16 @@ export function ProfilePage({
 
   const handleAuthAction = async (action: 'in' | 'out') => {
     setAuthBusy(true);
+    setAuthError(null);
     try {
       if (action === 'in') await onSignIn();
       else await onSignOut();
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Sign-in failed. Please check your connection and try again.',
+      );
     } finally {
       setAuthBusy(false);
     }
@@ -144,9 +154,16 @@ export function ProfilePage({
         <p className="text-sm text-stone-600 dark:text-slate-400 mt-1">
           Your mindfulness journey, sync account, and offline storage.
         </p>
-        <a href="https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk" className="mt-3 inline-flex rounded-xl border border-current/30 px-4 py-2 text-sm font-semibold">
-          Download for Android
-        </a>
+        {!isNativeAndroid && (
+          <a
+            href="https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex rounded-xl border border-current/30 px-4 py-2 text-sm font-semibold"
+          >
+            Download for Android
+          </a>
+        )}
       </header>
 
       {/* Account Card */}
@@ -179,6 +196,11 @@ export function ProfilePage({
               <p className="text-xs text-stone-500 dark:text-slate-400 mt-0.5">
                 {authSession.user?.email ?? 'Local storage only'}
               </p>
+              {authError && (
+                <p className="mt-1.5 text-xs text-rose-500 bg-rose-500/10 px-2.5 py-1.5 rounded-lg">
+                  {authError}
+                </p>
+              )}
             </div>
           </div>
 

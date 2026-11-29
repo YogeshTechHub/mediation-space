@@ -102,7 +102,7 @@ export function PackDetailModal({
       aria-labelledby="pack-modal-title"
     >
       <div
-        className={`w-full sm:max-w-2xl max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden transition-colors ${
+        className={`w-full sm:max-w-2xl max-h-[90dvh] pb-safe flex flex-col rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden transition-colors ${
           nightMode
             ? 'bg-[#0F172A] text-slate-100 border border-slate-800'
             : 'bg-white dark:bg-brand-dusk text-brand-slate dark:text-slate-100'

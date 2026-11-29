@@ -1,0 +1,53 @@
+---
+name: capacitor-android-app-creation
+description: End-to-end checklist and implementation guide for first-time Capacitor Android + React/Vite app creators. Covers native Google Sign-In, Firebase SHA-1 & google-services.json, release keystore signing, hardware back button, external links, and offline/error handling.
+---
+
+# Capacitor Android App Creation Guide
+
+Use this skill whenever building, debugging, or shipping a Capacitor Android APK alongside a React/Vite web app.
+
+## 1. Google Sign-In & Firebase Auth on Android
+- **Why `signInWithPopup` fails on Android:** Capacitor's `BridgeActivity` uses `android.webkit.WebView`, which lacks `window.opener` popup bridging and is blocked by Google OAuth (`403 disallowed_useragent`). `signInWithRedirect` is also fragile across `https://localhost` and Custom Tabs.
+- **Correct pattern (Capacitor 6 + Firebase JS SDK):**
+  1. Install `@capacitor-firebase/authentication@^6.3.1`.
+  2. In `capacitor.config.ts`, configure:
+     ```ts
+     plugins: {
+       FirebaseAuthentication: {
+         skipNativeAuth: true,
+         providers: ['google.com'],
+       },
+     }
+     ```
+  3. On native (`Capacitor.isNativePlatform()`), initialize Firebase Auth with `indexedDBLocalPersistence` (`initializeAuth(app, { persistence: indexedDBLocalPersistence })`) so sessions survive app restarts.
+  4. Branch `signInWithGoogle()`:
+     - Web: `signInWithPopup(auth, provider)`
+     - Native: `FirebaseAuthentication.signInWithGoogle({ scopes: [...], skipNativeAuth: true })`, then `signInWithCredential(auth, GoogleAuthProvider.credential(idToken))`.
+  5. On sign out, call both `FirebaseAuthentication.signOut()` (native) and `signOut(auth)` so the account picker resets.
+- **Firebase Console & `google-services.json` requirements:**
+  1. Register the Android app in Firebase Console with exact `applicationId` (e.g. `com.yogesh.mediationspace`).
+  2. Add the **SHA-1** and **SHA-256** fingerprints of your release keystore (and local debug keystore if testing debug builds).
+  3. Download `google-services.json` (must contain `"client_type": 3` Web OAuth client) and place it at `android/app/google-services.json` (or inject via CI secret before `npx cap sync android`).
+
+## 2. Release Keystore & CI/CD Signing
+- Always generate a private PKCS12 `.jks` keystore **outside** the Git repository (e.g. `~/.android/<app>-release.jks`). Never commit `.jks` files or passwords.
+- Store `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` as GitHub Actions secrets.
+- Always keep using the **exact same keystore** for future updates; changing keys prevents users from upgrading over an installed APK.
+- Assign a numeric `versionCode` in `android/app/build.gradle` before Gradle configuration and verify the final APK with `apksigner verify --verbose`.
+
+## 3. Hardware Back Button
+- Install `@capacitor/app` and register `App.addListener('backButton', ...)` in `App.tsx`.
+- Priority order on Back press:
+  1. Minimize expanded player if open
+  2. Close active modal/sheet if open
+  3. Navigate back to the home tab (`today`) if on another tab
+  4. Otherwise `App.exitApp()`
+
+## 4. External Links & Native Platform Awareness
+- Never render raw `<a href="https://...">` without `target="_blank" rel="noopener noreferrer"` inside Capacitor WebView—tapping it navigates the WebView away from `https://localhost` with no back button.
+- Hide "Download for Android" / APK download buttons when `Capacitor.isNativePlatform()` is `true`.
+
+## 5. Offline & Error Handling
+- Always wrap download, sign-in, and playback actions in `try / catch` and surface actionable error messages to the user.
+- Attach `onError` handlers to both `<audio>` and `<video>` elements.

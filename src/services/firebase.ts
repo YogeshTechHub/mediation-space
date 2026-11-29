@@ -1,8 +1,13 @@
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type Auth,
@@ -114,7 +119,17 @@ function ensureFirebaseInitialized(): {
   }
 
   if (!firebaseAuth) {
-    firebaseAuth = getAuth(firebaseApp);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        firebaseAuth = initializeAuth(firebaseApp, {
+          persistence: indexedDBLocalPersistence,
+        });
+      } catch {
+        firebaseAuth = getAuth(firebaseApp);
+      }
+    } else {
+      firebaseAuth = getAuth(firebaseApp);
+    }
   }
 
   if (!firestoreDb) {
@@ -200,6 +215,32 @@ export async function signInWithGoogle(): Promise<AuthSession> {
     };
   }
 
+  if (Capacitor.isNativePlatform()) {
+    const nativeResult = await FirebaseAuthentication.signInWithGoogle({
+      scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+      skipNativeAuth: true,
+    });
+    const idToken = nativeResult.credential?.idToken;
+    if (!idToken) {
+      throw new Error(
+        'Native Google Sign-In did not return an ID token. Check Firebase Android SHA-1 and google-services.json configuration.',
+      );
+    }
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(services.auth, credential);
+    const accessToken = nativeResult.credential?.accessToken ?? null;
+
+    if (accessToken) {
+      setStoredDriveAccessToken(accessToken);
+    }
+
+    return {
+      user: mapFirebaseUser(result.user),
+      isDemo: false,
+      driveAccessToken: accessToken ?? getStoredDriveAccessToken(),
+    };
+  }
+
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/drive.readonly');
   provider.setCustomParameters({ prompt: 'select_account' });
@@ -221,6 +262,13 @@ export async function signInWithGoogle(): Promise<AuthSession> {
 
 export async function signOutUser(): Promise<void> {
   setStoredDriveAccessToken(null);
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Continue signing out Firebase JS session even if native sign-out was already cleared
+    }
+  }
   const auth = getFirebaseAuth();
   if (auth) {
     await signOut(auth);

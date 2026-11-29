@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "430437675952",
+    "project_id": "mediation-space",
+    "storage_bucket": "mediation-space.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:430437675952:android:e50c91f561c59076651c75",
+        "android_client_info": {
+          "package_name": "com.yogesh.mediationspace"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "430437675952-go02c0lrdgghvhis3j5h6e4pb0ufi4lm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.yogesh.mediationspace",
+            "certificate_hash": "8fc3fda6aa927c59bf23bb09a2f53985ff8cb8d0"
+          }
+        },
+        {
+          "client_id": "430437675952-8ksuiq8n8nh7cdai2j332argkghbpcpc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDny4hB-nMzsfrTzw-UgmV--UNi4JdesY8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "430437675952-8ksuiq8n8nh7cdai2j332argkghbpcpc.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -25,7 +25,7 @@ const NAV_ITEMS: Array<{
   { id: 'meditate', label: 'Meditate', mobileLabel: 'Meditate', icon: Compass },
   {
     id: 'vethathiri',
-    label: 'Vethathiri Maharishi Meditation',
+    label: 'Vethathiri',
     mobileLabel: 'Vethathiri',
     icon: Flower2,
   },

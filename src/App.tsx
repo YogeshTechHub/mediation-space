@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import type {
   CatalogItem,
   CatalogTrack,
@@ -62,6 +64,7 @@ export function App() {
   );
   const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [isPlayerExpanded, setIsPlayerExpanded] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
@@ -106,6 +109,30 @@ export function App() {
     }
     return undefined;
   }, [syncState.preferences.theme]);
+
+  // Android hardware Back button handling
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    const listenerPromise = CapacitorApp.addListener('backButton', () => {
+      if (isPlayerExpanded) {
+        setIsPlayerExpanded(false);
+        return;
+      }
+      if (selectedPack) {
+        setSelectedPack(null);
+        return;
+      }
+      if (activeTab !== 'today') {
+        setActiveTab('today');
+        return;
+      }
+      void CapacitorApp.exitApp();
+    });
+
+    return () => {
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, [isPlayerExpanded, selectedPack, activeTab]);
 
   const isSleepNightMode =
     activeTab === 'sleep' && syncState.preferences.autoSleepNightMode;
@@ -209,7 +236,7 @@ export function App() {
 
   return (
     <div
-      className={`min-h-screen transition-colors duration-300 ${
+      className={`min-h-dvh transition-colors duration-300 ${
         isSleepNightMode
           ? 'bg-[#0F172A] text-slate-100'
           : 'bg-brand-sand dark:bg-brand-dusk text-brand-slate dark:text-slate-100'
@@ -318,7 +345,10 @@ export function App() {
         sleepTimerMinutes={sleepTimerMinutes}
         isLooping={isLooping}
         onToggleLoop={() => setIsLooping((prev) => !prev)}
+        isExpanded={isPlayerExpanded}
+        onExpandedChange={setIsPlayerExpanded}
         onClose={() => {
+          setIsPlayerExpanded(false);
           setActivePlayback(null);
           setIsLooping(false);
         }}

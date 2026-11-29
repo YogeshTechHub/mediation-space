@@ -55,6 +55,8 @@ interface AudioPlayerProps {
   onToggleAutoPlayNext: () => void;
   isLooping: boolean;
   onToggleLoop: () => void;
+  isExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   onClose: () => void;
   onSelectTrack: (track: CatalogTrack, item: CatalogItem) => void;
   onMarkComplete: (trackId: string, packId: string, durationSeconds: number) => void;
@@ -77,6 +79,8 @@ export function AudioPlayer({
   onToggleLoop,
   autoPlayNext,
   onToggleAutoPlayNext,
+  isExpanded: controlledExpanded,
+  onExpandedChange,
   onClose,
   onSelectTrack,
   onMarkComplete,
@@ -91,7 +95,18 @@ export function AudioPlayer({
   const autoCompletedRef = useRef<string | null>(null);
   const lastResumeSavedRef = useRef<number>(0);
 
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isExpanded = controlledExpanded ?? internalExpanded;
+  const setIsExpanded = useCallback(
+    (next: boolean) => {
+      if (onExpandedChange) {
+        onExpandedChange(next);
+      } else {
+        setInternalExpanded(next);
+      }
+    },
+    [onExpandedChange],
+  );
   const [playerNightMode, setPlayerNightMode] = useState(defaultNightMode);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<'offline' | 'oauth' | 'public' | 'local'>('public');
@@ -344,12 +359,19 @@ export function AudioPlayer({
   const handleDownloadToggle = async () => {
     if (isDownloading || playback.localObjectUrl) return;
     setIsDownloading(true);
+    setErrorMsg(null);
     try {
       if (isDownloaded) {
         await onRemoveTrackOffline(track.id);
       } else {
         await onDownloadTrack(track);
       }
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Offline download failed. Check your connection and try again.',
+      );
     } finally {
       setIsDownloading(false);
     }
@@ -378,7 +400,7 @@ export function AudioPlayer({
       {/* Persistent Mini-Player Bar */}
       {!isExpanded && (
         <div
-          className={`fixed bottom-16 md:bottom-4 left-2 right-2 md:left-72 md:right-6 z-30 rounded-2xl shadow-lg border transition-colors ${
+          className={`fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-2 right-2 md:left-72 md:right-6 z-30 rounded-2xl shadow-lg border transition-colors ${
             playerNightMode
               ? 'bg-[#0F172A]/95 border-slate-800 text-slate-100 backdrop-blur-md'
               : 'bg-white/95 dark:bg-brand-twilight/95 border-stone-200/80 dark:border-slate-700 text-brand-slate dark:text-slate-100 backdrop-blur-md'
@@ -416,10 +438,16 @@ export function AudioPlayer({
                 </p>
                 <p
                   className={`text-xs truncate ${
-                    playerNightMode ? 'text-slate-400' : 'text-stone-500 dark:text-slate-400'
+                    errorMsg
+                      ? 'text-rose-500'
+                      : playerNightMode
+                        ? 'text-slate-400'
+                        : 'text-stone-500 dark:text-slate-400'
                   }`}
                 >
-                  {item.title} • {formatTime(currentTime)} / {formatTime(duration)}
+                  {errorMsg
+                    ? errorMsg
+                    : `${item.title} • ${formatTime(currentTime)} / ${formatTime(duration)}`}
                 </p>
               </div>
             </button>
@@ -484,11 +512,15 @@ export function AudioPlayer({
       {/* Expanded Full-Screen Player */}
       {isExpanded && (
         <div
-          className={`fixed inset-0 z-50 flex flex-col justify-between p-5 sm:p-8 pt-safe pb-safe transition-colors duration-300 ${
+          className={`fixed inset-0 z-50 flex flex-col justify-between h-dvh overflow-hidden px-5 sm:px-8 transition-colors duration-300 ${
             playerNightMode
               ? 'bg-[#0F172A] text-slate-100'
               : 'bg-brand-sand dark:bg-brand-dusk text-brand-slate dark:text-slate-100'
           }`}
+          style={{
+            paddingTop: 'calc(1.25rem + env(safe-area-inset-top, 0px))',
+            paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+          }}
         >
           {/* Top Bar */}
           <div className="flex items-center justify-between">
@@ -531,33 +563,40 @@ export function AudioPlayer({
             </button>
           </div>
 
-          {/* Centerpiece: Video or Breathing Orb */}
-          <div className="flex-1 flex flex-col items-center justify-center my-4 min-h-0">
-            {isVideo ? (
-              <div className="w-full max-w-2xl rounded-3xl overflow-hidden bg-black shadow-xl">
-                <video
-                  ref={videoRef}
-                  src={mediaUrl ?? undefined}
-                  controls
-                  playsInline
-                  loop={repeatOne}
-                  className="w-full max-h-[45vh] object-contain"
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
-                  onEnded={handleEnded}
+          {/* Centerpiece: Video or Breathing Orb (scrolls cleanly on short viewports without overlapping controls) */}
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-3">
+            <div className="min-h-full flex flex-col items-center justify-center py-2">
+              {isVideo ? (
+                <div className="w-full max-w-2xl rounded-3xl overflow-hidden bg-black shadow-xl">
+                  <video
+                    ref={videoRef}
+                    src={mediaUrl ?? undefined}
+                    controls
+                    playsInline
+                    loop={repeatOne}
+                    className="w-full max-h-[38dvh] object-contain"
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
+                    onEnded={handleEnded}
+                    onError={() => {
+                      setIsPlaying(false);
+                      setErrorMsg(
+                        'Playback failed. Try saving offline or check your connection.',
+                      );
+                    }}
+                  />
+                </div>
+              ) : (
+                <BreathingOrb
+                  isPlaying={isPlaying}
+                  primaryColor={item.colorPalette.primary}
+                  secondaryColor={item.colorPalette.secondary}
+                  nightMode={playerNightMode}
+                  reducedMotion={reducedMotion}
+                  size="lg"
                 />
-              </div>
-            ) : (
-              <BreathingOrb
-                isPlaying={isPlaying}
-                primaryColor={item.colorPalette.primary}
-                secondaryColor={item.colorPalette.secondary}
-                nightMode={playerNightMode}
-                reducedMotion={reducedMotion}
-                size="lg"
-              />
-            )}
+              )}
 
             <div className="mt-5 text-center max-w-md px-4">
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
@@ -636,6 +675,7 @@ export function AudioPlayer({
                   {errorMsg}
                 </p>
               )}
+            </div>
             </div>
           </div>
 
