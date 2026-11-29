@@ -13,7 +13,6 @@ const config: CapacitorConfig = {
       providers: ['google.com'],
     },
     LocalNotifications: {
-      smallIcon: 'ic_stat_icon_config_sample',
       iconColor: '#F47D31',
     },
   },

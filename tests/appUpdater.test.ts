@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatAppVersionLabel,
   isNewerBuildAvailable,
   parseReleaseBuildNumber,
 } from '../src/services/appUpdater';
@@ -18,5 +19,10 @@ describe('appUpdater version comparison', () => {
     expect(isNewerBuildAvailable(9, 9)).toBe(false);
     expect(isNewerBuildAvailable(10, 9)).toBe(false);
     expect(isNewerBuildAvailable(8, null)).toBe(false);
+  });
+
+  it('formats version and build labels cleanly', () => {
+    expect(formatAppVersionLabel('1.0.10', 10)).toBe('v1.0.10 (Build #10)');
+    expect(formatAppVersionLabel('1.0.0', 'local')).toBe('v1.0.0');
   });
 });

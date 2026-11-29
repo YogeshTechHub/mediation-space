@@ -11,7 +11,8 @@ Use this skill whenever building, debugging, or shipping a Capacitor Android APK
 - **Why `signInWithPopup` fails on Android:** Capacitor's `BridgeActivity` uses `android.webkit.WebView`, which lacks `window.opener` popup bridging and is blocked by Google OAuth (`403 disallowed_useragent`). `signInWithRedirect` is also fragile across `https://localhost` and Custom Tabs.
 - **Correct pattern (Capacitor 6 + Firebase JS SDK):**
   1. Install `@capacitor-firebase/authentication@^6.3.1`.
-  2. In `capacitor.config.ts`, configure:
+  2. **CRITICAL:** Add `rgcfaIncludeGoogle = true` in `android/variables.gradle` inside `ext { ... }`. Without it, `@capacitor-firebase/authentication` marks `com.google.android.gms:play-services-auth` as `compileOnly`, causing a fatal `NoClassDefFoundError` (`GoogleSignIn`) crash immediately on Android launch!
+  3. In `capacitor.config.ts`, configure:
      ```ts
      plugins: {
        FirebaseAuthentication: {

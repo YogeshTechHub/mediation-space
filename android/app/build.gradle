@@ -7,8 +7,9 @@ android {
         applicationId "com.yogesh.mediationspace"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode = (project.findProperty('releaseBuildNumber') ?: '1').toInteger()
-        versionName "1.0"
+        def releaseBuild = (project.findProperty('releaseBuildNumber') ?: '1').toInteger()
+        versionCode = releaseBuild
+        versionName = "1.0.${releaseBuild}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

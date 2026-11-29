@@ -292,7 +292,7 @@ export function App() {
                   Update Available ({updateInfo.latestTag ?? `Build ${updateInfo.latestBuild}`})
                 </p>
                 <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
-                  Installed: Build #{updateInfo.installedBuild} • Latest: Build #{updateInfo.latestBuild}
+                  Installed: v{updateInfo.installedVersion} (Build #{updateInfo.installedBuild}) • Latest: Build #{updateInfo.latestBuild}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

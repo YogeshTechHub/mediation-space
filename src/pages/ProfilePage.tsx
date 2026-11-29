@@ -18,7 +18,12 @@ import {
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
-import { openApkDownload, type UpdateCheckResult } from '../services/appUpdater';
+import {
+  formatAppVersionLabel,
+  getBundledAppVersion,
+  openApkDownload,
+  type UpdateCheckResult,
+} from '../services/appUpdater';
 import type {
   OfflineTrackRecord,
   SyncState,
@@ -109,6 +114,10 @@ export function ProfilePage({
   const [authError, setAuthError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const isNativeAndroid = Capacitor.isNativePlatform();
+  const bundledVersion = getBundledAppVersion();
+  const displayVersion = updateInfo?.supported
+    ? formatAppVersionLabel(updateInfo.installedVersion, updateInfo.installedBuild)
+    : formatAppVersionLabel(bundledVersion.version, bundledVersion.build);
 
   const downloadedTracks = useMemo(
     () => Object.values(offlineMap).filter((r) => r.status === 'downloaded'),
@@ -161,7 +170,12 @@ export function ProfilePage({
   return (
     <div className="space-y-6 pb-8">
       <header>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Profile &amp; Progress</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Profile &amp; Progress</h1>
+          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-200/70 dark:bg-slate-800 text-stone-700 dark:text-slate-300">
+            {displayVersion}
+          </span>
+        </div>
         <p className="text-sm text-stone-600 dark:text-slate-400 mt-1">
           Your mindfulness journey, sync account, and offline storage.
         </p>

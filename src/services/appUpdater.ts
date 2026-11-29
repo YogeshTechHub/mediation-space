@@ -7,6 +7,22 @@ export const GITHUB_LATEST_RELEASE_API =
 export const APK_LATEST_DOWNLOAD_URL =
   'https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk';
 
+export function getBundledAppVersion(): { version: string; build: string } {
+  const version = import.meta.env.VITE_APP_VERSION?.trim() || '1.0.0';
+  const build = import.meta.env.VITE_BUILD_NUMBER?.trim() || 'local';
+  return { version, build };
+}
+
+export function formatAppVersionLabel(
+  version?: string | null,
+  build?: string | number | null,
+): string {
+  const bundled = getBundledAppVersion();
+  const ver = version?.trim() || bundled.version;
+  const bld = build !== undefined && build !== null ? String(build).trim() : bundled.build;
+  return bld && bld !== 'local' ? `v${ver} (Build #${bld})` : `v${ver}`;
+}
+
 export interface UpdateCheckResult {
   supported: boolean;
   installedBuild: number;
@@ -67,6 +83,7 @@ export async function checkForAndroidUpdate(): Promise<UpdateCheckResult> {
   }
 
   const appInfo = await CapacitorApp.getInfo();
+  const bundled = getBundledAppVersion();
   const parsedBuild = Number.parseInt(appInfo.build, 10);
   const installedBuild = Number.isFinite(parsedBuild) && parsedBuild > 0 ? parsedBuild : 1;
 
@@ -93,7 +110,7 @@ export async function checkForAndroidUpdate(): Promise<UpdateCheckResult> {
     return {
       supported: true,
       installedBuild,
-      installedVersion: appInfo.version || '1.0',
+      installedVersion: appInfo.version || bundled.version,
       latestBuild,
       latestTag,
       latestName: data.name ?? latestTag,

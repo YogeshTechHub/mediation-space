@@ -1,4 +1,5 @@
 import { Compass, Flower2, Moon, Music, Sun, User } from 'lucide-react';
+import { getBundledAppVersion } from '../services/appUpdater';
 
 export type NavTab =
   | 'today'
@@ -107,6 +108,9 @@ export function Navigation({
             {offlineCount === 0
               ? 'No tracks cached yet. Tap any download icon to listen offline.'
               : `${offlineCount} ${offlineCount === 1 ? 'track' : 'tracks'} ready offline.`}
+          </p>
+          <p className="mt-2 pt-2 border-t border-current/10 text-[11px] opacity-75">
+            Version v{getBundledAppVersion().version}
           </p>
         </div>
       </aside>

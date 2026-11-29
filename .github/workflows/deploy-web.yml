@@ -40,6 +40,8 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_GOOGLE_DRIVE_API_KEY: ${{ secrets.VITE_GOOGLE_DRIVE_API_KEY }}
+          VITE_APP_VERSION: 1.0.${{ github.run_number }}
+          VITE_BUILD_NUMBER: ${{ github.run_number }}
         run: npm run build
 
       - name: Setup Pages
