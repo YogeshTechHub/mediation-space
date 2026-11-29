@@ -5,12 +5,17 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Checkout repository
@@ -73,29 +78,46 @@ jobs:
           path: Mediation-Space-debug.apk
           retention-days: 30
 
-      - name: Decode Keystore (optional release signing)
-        if: ${{ env.HAS_KEYSTORE == 'true' }}
-        run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
-
-      - name: Build Signed Release APK (optional)
-        if: ${{ env.HAS_KEYSTORE == 'true' }}
+      - name: Build and verify signed APK
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         working-directory: android
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Configure the repository Actions secret $name to publish a signed APK."
+              exit 1
+            fi
+          done
+          umask 077
+          keystore="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           ./gradlew assembleRelease \
-            -Pandroid.injected.signing.store.file=release.keystore \
+            -Pandroid.injected.signing.store.file="$keystore" \
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+            -PreleaseBuildNumber="$GITHUB_RUN_NUMBER"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Meditation-Space.apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose "$GITHUB_WORKSPACE/Meditation-Space.apk"
 
-      - name: Upload Release APK artifact (optional)
-        if: ${{ env.HAS_KEYSTORE == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Mediation-Space-release
-          path: android/app/build/outputs/apk/release/*.apk
-          retention-days: 30
+      - name: Publish verified APK on GitHub Releases
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="android-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Meditation-Space.apk --clobber
+          else
+            gh release create "$tag" Meditation-Space.apk --target "$GITHUB_SHA" \
+              --title "Android build $GITHUB_RUN_NUMBER" --notes "Signed Android installer." --latest
+          fi

@@ -144,6 +144,9 @@ export function ProfilePage({
         <p className="text-sm text-stone-600 dark:text-slate-400 mt-1">
           Your mindfulness journey, sync account, and offline storage.
         </p>
+        <a href="https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk" className="mt-3 inline-flex rounded-xl border border-current/30 px-4 py-2 text-sm font-semibold">
+          Download for Android
+        </a>
       </header>
 
       {/* Account Card */}

@@ -59,18 +59,11 @@ The app works out-of-the-box in **Local Demo Mode** without any API keys. To ena
 
 ---
 
-## 2. Download the Android `.apk` from GitHub Actions
+## 2. Download for Android
 
-Every push to `main` (or manual workflow run) builds a fresh Android APK for free using GitHub Actions (`.github/workflows/build-apk.yml`):
+[Download the signed Android APK](https://github.com/YogeshTechHub/mediation-space/releases/latest/download/Meditation-Space.apk) · [All releases](https://github.com/YogeshTechHub/mediation-space/releases)
 
-1. Open your repository on GitHub and go to the **Actions** tab.
-2. Click the latest **Build Android APK** workflow run.
-3. Scroll down to **Artifacts** and download **`Mediation-Space-debug`**.
-4. Unzip it to get `Mediation-Space-debug.apk`, transfer it to your Android phone, and install it (enable *Install unknown apps* if prompted).
-
-*(Optional)* To build a signed release APK in CI, add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` to your GitHub Repository Secrets.
-
----
+The Android workflow publishes a verified APK on pushes to main. Configure the existing release keystore in Actions secrets using KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD. Keep using the same signing key for updates.
 
 ## 3. Access the Live GitHub Pages Web App
 

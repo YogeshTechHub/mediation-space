@@ -188,6 +188,7 @@ export function MusicPage({
                     track: entry.track,
                     item: localPack,
                     localObjectUrl: entry.objectUrl,
+                    localUrls: Object.fromEntries(localEntries.map((e) => [e.track.id, e.objectUrl])),
                   })
                 }
                 className="w-full flex items-center justify-between gap-3 p-3 rounded-2xl bg-brand-sand/70 dark:bg-slate-900/50 border border-stone-200/70 dark:border-slate-800 hover:border-brand-orange/50 transition-colors text-left"

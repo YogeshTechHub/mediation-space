@@ -13,7 +13,6 @@ import {
   MoonStar,
   Play,
   Repeat,
-  Sparkles,
   UserCheck,
 } from 'lucide-react';
 import type {
@@ -142,7 +141,7 @@ function getLunarPhaseInfo(date: Date): LunarPhaseInfo {
 }
 
 function getTrackBadgeLabel(track: CatalogTrack): string {
-  if (track.isPriorityPick || track.order === 1) return '#1 Priority';
+  if (track.isPriorityPick || track.order === 1) return 'Body relaxation';
   if (track.order >= 2 && track.order <= 10) {
     return `Thavam 0${track.order - 1}`;
   }
@@ -405,100 +404,40 @@ export function VethathiriPage({
       {/* Page Header */}
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
-            <Flower2 className="w-4 h-4" />
-            <span>Simplified Kundalini Yoga (SKY)</span>
-          </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
             Vethathiri Maharishi Meditation
           </h1>
-          <p className="text-sm text-stone-600 dark:text-slate-400 mt-1 max-w-2xl">
-            {vethathiriItem.description}
-          </p>
+
         </div>
 
         <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 shadow-sm text-xs font-semibold self-start sm:self-auto shrink-0">
           <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           <span>
-            {progress.completed}/{progress.total} completed ({progress.percent}%)
+            {progress.completed}/{progress.total} completed
           </span>
         </div>
       </header>
 
-      {/* Top #1 Priority Hero Card: Body Relaxation */}
       {priorityTrack && (
-        <section
-          aria-label="Priority Pick Body Relaxation"
-          className="relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-lg bg-gradient-to-br from-amber-700 via-amber-800 to-violet-900"
-        >
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-3 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-gradient-to-r from-amber-400/25 to-violet-400/25 border border-amber-300/40 text-amber-100">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  #1 PRIORITY PICK · SLEEP &amp; BODY/MIND RELAXATION
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-white/15 text-amber-100">
-                  <Clock className="w-3.5 h-3.5" />
-                  {formatTime(priorityTrack.durationSeconds ?? 1110)}
-                </span>
-                {completedSet.has(priorityTrack.id) && (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/25 text-emerald-100">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Completed
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  {getTrackDisplayTitle(priorityTrack)}
-                </h2>
-                {priorityTrack.tamilTitle && (
-                  <p className="text-sm sm:text-base font-medium text-amber-100/90 mt-0.5">
-                    {priorityTrack.tamilTitle}
-                  </p>
-                )}
-              </div>
-
-              <p className="text-sm text-amber-50/90 leading-relaxed">
-                {priorityTrack.description}
+        <section aria-label="Body relaxation audio" className="rounded-2xl bg-teal-950 p-5 text-white sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="text-xl font-semibold">{getTrackDisplayTitle(priorityTrack)}</h2>
+              {priorityTrack.tamilTitle && <p lang="ta" className="mt-1 text-teal-100">{priorityTrack.tamilTitle}</p>}
+              <p className="mt-2 text-xs text-teal-100">
+                {[priorityTrack.durationSeconds && formatTime(priorityTrack.durationSeconds),
+                  completedSet.has(priorityTrack.id) && 'Completed'].filter(Boolean).join(' · ')}
               </p>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/20 border border-white/15 text-amber-100">
-                  <UserCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span>
-                    <strong>Posture:</strong> Lie flat in Shavasana (arms &amp; legs slightly apart, palms up)
-                  </span>
-                </span>
-              </div>
             </div>
-
-            <div className="flex flex-wrap lg:flex-col items-stretch sm:items-center lg:items-stretch gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onPlayTrack(priorityTrack, vethathiriItem)}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-amber-950 font-bold text-sm shadow-md hover:bg-amber-50 transition-transform active:scale-95"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Play Now</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => onPlayTrack(priorityTrack, vethathiriItem)}
+                className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-semibold text-teal-950">
+                <Play className="h-4 w-4 fill-current" /> Play
               </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onPlayTrack(priorityTrack, vethathiriItem, {
-                    loop: true,
-                    nightMode: true,
-                  })
-                }
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-violet-600/80 hover:bg-violet-500/90 border border-violet-300/30 text-white font-semibold text-sm shadow-sm transition-colors"
-              >
-                <Repeat className="w-4 h-4" />
-                <span>Loop for Sleep</span>
+              <button type="button" onClick={() => onPlayTrack(priorityTrack, vethathiriItem, { loop: true, nightMode: true })}
+                className="inline-flex items-center gap-2 rounded-full border border-teal-400/60 px-4 py-3 text-sm">
+                <Repeat className="h-4 w-4" /> Loop for sleep
               </button>
-
               {renderDownloadButton(priorityTrack, 'hero')}
             </div>
           </div>
@@ -515,7 +454,7 @@ export function VethathiriPage({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
                 <Calendar className="w-3.5 h-3.5" />
-                Recommended Right Now · {nowContext.timeWindowLabel}
+                {nowContext.timeWindowLabel}
               </span>
               {nowContext.lunar.label && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
@@ -579,10 +518,11 @@ export function VethathiriPage({
         </div>
 
         {/* Sun–Sat Weekly WCSC Schedule Strip */}
-        <div className="pt-3 border-t border-stone-200/70 dark:border-slate-800">
+        <details className="border-t border-stone-200/70 pt-3 dark:border-slate-800">
+          <summary className="cursor-pointer text-sm font-semibold">Weekly SKY schedule</summary>
           <div className="flex items-center justify-between mb-2.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-slate-400">
-              Weekly WCSC / SKY Meditation Schedule (Tap a day to jump)
+              Select a day to find its meditation
             </p>
             <span className="text-[11px] text-stone-500 dark:text-slate-400">
               Pournami &amp; Amavasya: Panchabootha Navagraha
@@ -626,7 +566,7 @@ export function VethathiriPage({
               );
             })}
           </div>
-        </div>
+        </details>
       </section>
 
       {/* Filterable 12-Track Library */}
@@ -685,14 +625,12 @@ export function VethathiriPage({
                 <article
                   key={track.id}
                   id={`vethathiri-track-${track.id}`}
-                  className={`rounded-3xl p-5 border transition-all ${
+                  className={`rounded-xl p-4 border transition-colors ${
                     isCurrent
                       ? 'border-amber-500 bg-amber-500/8 dark:bg-amber-500/15 shadow-md'
                       : isHighlighted
                         ? 'border-violet-500 bg-violet-500/5 dark:bg-violet-500/10 shadow-md'
-                        : isPriority
-                          ? 'border-amber-400/70 dark:border-amber-500/40 bg-gradient-to-br from-amber-50/80 to-white dark:from-amber-950/25 dark:to-brand-twilight shadow-sm'
-                          : 'border-stone-200/80 dark:border-slate-800 bg-white dark:bg-brand-twilight shadow-sm'
+                        : 'border-stone-200/80 dark:border-slate-800 bg-white dark:bg-brand-twilight shadow-sm'
                   }`}
                 >
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -700,11 +638,7 @@ export function VethathiriPage({
                       {/* Top badges row */}
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                            isPriority
-                              ? 'bg-gradient-to-r from-amber-500 to-violet-600 text-white'
-                              : 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
-                          }`}
+                          className="text-xs font-semibold text-teal-800 dark:text-teal-300"
                         >
                           {getTrackBadgeLabel(track)}
                         </span>
@@ -741,64 +675,68 @@ export function VethathiriPage({
                         )}
                       </div>
 
-                      {track.description && (
-                        <p className="text-xs sm:text-sm text-stone-600 dark:text-slate-300 leading-relaxed">
-                          {track.description}
-                        </p>
-                      )}
+                      <details className="text-sm">
+                        <summary className="cursor-pointer py-1 font-medium">Practice details</summary>
+                        {track.description && (
+                          <p className="text-xs sm:text-sm text-stone-600 dark:text-slate-300 leading-relaxed">
+                            {track.description}
+                          </p>
+                        )}
 
-                      {/* Best Time, Preferred Days, Posture */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
-                        {track.recommendedTiming && (
-                          <div className="p-2.5 rounded-2xl bg-brand-sand/70 dark:bg-slate-900/60 border border-stone-200/60 dark:border-slate-800">
-                            <span className="font-semibold text-stone-700 dark:text-slate-200">
-                              Best Time:{' '}
-                            </span>
-                            <span className="text-stone-600 dark:text-slate-400">
-                              {track.recommendedTiming}
+                        {/* Best Time, Preferred Days, Posture */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                          {track.recommendedTiming && (
+                            <div className="p-2.5 rounded-2xl bg-brand-sand/70 dark:bg-slate-900/60 border border-stone-200/60 dark:border-slate-800">
+                              <span className="font-semibold text-stone-700 dark:text-slate-200">
+                                Best Time:{' '}
+                              </span>
+                              <span className="text-stone-600 dark:text-slate-400">
+                                {track.recommendedTiming}
+                              </span>
+                            </div>
+                          )}
+
+                          {track.preferredDays && track.preferredDays.length > 0 && (
+                            <div className="p-2.5 rounded-2xl bg-brand-sand/70 dark:bg-slate-900/60 border border-stone-200/60 dark:border-slate-800">
+                              <span className="font-semibold text-stone-700 dark:text-slate-200">
+                                Preferred Days:{' '}
+                              </span>
+                              <span className="text-stone-600 dark:text-slate-400">
+                                {track.preferredDays.join(' · ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {track.posture && (
+                          <div className="p-2.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs flex items-start gap-2">
+                            <UserCheck className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                            <span>
+                              <strong className="text-stone-800 dark:text-slate-200">
+                                Posture:{' '}
+                              </strong>
+                              <span className="text-stone-700 dark:text-slate-300">
+                                {track.posture}
+                              </span>
                             </span>
                           </div>
                         )}
 
-                        {track.preferredDays && track.preferredDays.length > 0 && (
-                          <div className="p-2.5 rounded-2xl bg-brand-sand/70 dark:bg-slate-900/60 border border-stone-200/60 dark:border-slate-800">
-                            <span className="font-semibold text-stone-700 dark:text-slate-200">
-                              Preferred Days:{' '}
-                            </span>
-                            <span className="text-stone-600 dark:text-slate-400">
-                              {track.preferredDays.join(' · ')}
-                            </span>
+                        {/* Benefits Pills */}
+                        {track.benefits && track.benefits.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {track.benefits.map((benefit) => (
+                              <span
+                                key={benefit}
+                                className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/20"
+                              >
+                                {benefit}
+                              </span>
+                            ))}
                           </div>
                         )}
-                      </div>
 
-                      {track.posture && (
-                        <div className="p-2.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs flex items-start gap-2">
-                          <UserCheck className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                          <span>
-                            <strong className="text-stone-800 dark:text-slate-200">
-                              Posture:{' '}
-                            </strong>
-                            <span className="text-stone-700 dark:text-slate-300">
-                              {track.posture}
-                            </span>
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Benefits Pills */}
-                      {track.benefits && track.benefits.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {track.benefits.map((benefit) => (
-                            <span
-                              key={benefit}
-                              className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/20"
-                            >
-                              {benefit}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      </details>
 
                       {/* Expandable Tamil Lyrics & Meaning (e.g. Ellam Valla Deivam) */}
                       {track.lyrics && (
