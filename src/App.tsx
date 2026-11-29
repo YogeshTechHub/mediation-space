@@ -62,6 +62,7 @@ export function App() {
   );
   const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [autoPlayNext, setAutoPlayNext] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
 
@@ -123,12 +124,14 @@ export function App() {
         nightMode: options?.nightMode,
       });
       setIsLooping(Boolean(options?.loop));
+      setAutoPlayNext(!options?.loop && !options?.nightMode && item.section !== 'sleep');
     },
     [],
   );
 
   const handlePlayLocalTrack = useCallback((playback: ActivePlayback) => {
     setActivePlayback(playback);
+    setAutoPlayNext(true);
     setIsLooping(false);
   }, []);
 
@@ -319,7 +322,16 @@ export function App() {
           setActivePlayback(null);
           setIsLooping(false);
         }}
-        onSelectTrack={handlePlayTrack}
+        autoPlayNext={autoPlayNext}
+        onToggleAutoPlayNext={() => setAutoPlayNext((prev) => !prev)}
+        onSelectTrack={(track, item) => {
+          setActivePlayback((current) => current && ({
+            ...current,
+            track,
+            item,
+            localObjectUrl: current.localUrls?.[track.id],
+          }));
+        }}
         onMarkComplete={handleMarkComplete}
         onSaveResume={handleSaveResume}
         onDownloadTrack={handleDownloadTrack}

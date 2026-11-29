@@ -38,6 +38,7 @@ export interface ActivePlayback {
   track: CatalogTrack;
   item: CatalogItem;
   localObjectUrl?: string;
+  localUrls?: Record<string, string>;
   nightMode?: boolean;
 }
 
@@ -50,6 +51,8 @@ interface AudioPlayerProps {
   defaultNightMode: boolean;
   reducedMotion: boolean;
   sleepTimerMinutes: number | null;
+  autoPlayNext: boolean;
+  onToggleAutoPlayNext: () => void;
   isLooping: boolean;
   onToggleLoop: () => void;
   onClose: () => void;
@@ -72,6 +75,8 @@ export function AudioPlayer({
   sleepTimerMinutes,
   isLooping,
   onToggleLoop,
+  autoPlayNext,
+  onToggleAutoPlayNext,
   onClose,
   onSelectTrack,
   onMarkComplete,
@@ -110,6 +115,7 @@ export function AudioPlayer({
       ? item.tracks[trackIndex + 1]
       : null;
 
+  const repeatOne = isLooping && (!autoPlayNext || item?.tracks.length === 1);
   const isCompleted = track ? completedTrackIds.includes(track.id) : false;
   const isDownloaded = track ? offlineMap[track.id]?.status === 'downloaded' : false;
 
@@ -126,9 +132,9 @@ export function AudioPlayer({
   useEffect(() => {
     const el = getActiveMediaElement();
     if (el) {
-      el.loop = isLooping;
+      el.loop = repeatOne;
     }
-  }, [isLooping, mediaUrl, getActiveMediaElement]);
+  }, [repeatOne, mediaUrl, getActiveMediaElement]);
 
   // Resolve URL whenever track changes
   useEffect(() => {
@@ -315,7 +321,7 @@ export function AudioPlayer({
   };
 
   const handleEnded = () => {
-    if (isLooping) {
+    if (repeatOne) {
       const dur = duration || track.durationSeconds || 60;
       if (autoCompletedRef.current !== track.id && !isCompleted) {
         autoCompletedRef.current = track.id;
@@ -329,8 +335,9 @@ export function AudioPlayer({
       autoCompletedRef.current = track.id;
       onMarkComplete(track.id, item.id, dur);
     }
-    if (nextTrack && item.section !== 'sleep') {
-      onSelectTrack(nextTrack, item);
+    const followingTrack = nextTrack ?? (isLooping ? item.tracks[0] : undefined);
+    if (autoPlayNext && followingTrack) {
+      onSelectTrack(followingTrack, item);
     }
   };
 
@@ -357,7 +364,7 @@ export function AudioPlayer({
         <audio
           ref={audioRef}
           src={mediaUrl ?? undefined}
-          loop={isLooping}
+          loop={repeatOne}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
@@ -423,7 +430,7 @@ export function AudioPlayer({
                 onClick={onToggleLoop}
                 aria-label={isLooping ? 'Disable repeat loop' : 'Enable repeat loop'}
                 aria-pressed={isLooping}
-                title={isLooping ? '1-track repeat ON' : 'Repeat 1 track'}
+                title={isLooping ? (repeatOne ? 'Repeat this track' : 'Repeat this collection') : 'Enable repeat'}
                 className={`p-2 rounded-xl transition-colors ${
                   isLooping
                     ? 'bg-violet-500/20 text-violet-500 dark:text-violet-300'
@@ -533,7 +540,7 @@ export function AudioPlayer({
                   src={mediaUrl ?? undefined}
                   controls
                   playsInline
-                  loop={isLooping}
+                  loop={repeatOne}
                   className="w-full max-h-[45vh] object-contain"
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
@@ -586,7 +593,7 @@ export function AudioPlayer({
                 {isLooping ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-medium">
                     <Repeat className="w-3.5 h-3.5" />
-                    Loop On
+                    {repeatOne ? 'Repeat one' : 'Repeat all'}
                   </span>
                 ) : null}
                 {sleepTimerMinutes ? (
@@ -747,7 +754,18 @@ export function AudioPlayer({
                 }`}
               >
                 <Repeat className="w-4 h-4" />
-                <span>{isLooping ? 'Loop On' : 'Repeat'}</span>
+                <span>{isLooping ? (repeatOne ? 'Repeat one' : 'Repeat all') : 'Repeat'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoPlayNext}
+                aria-label="Auto-play next"
+                onClick={onToggleAutoPlayNext}
+                className="rounded-2xl border border-current/30 px-4 py-2.5 text-xs font-semibold"
+              >
+                Auto-play next · {autoPlayNext ? 'On' : 'Off'}
               </button>
 
               <button
