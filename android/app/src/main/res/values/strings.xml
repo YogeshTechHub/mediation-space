@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mediation Space</string>
+    <string name="title_activity_main">Mediation Space</string>
+    <string name="package_name">com.yogesh.mediationspace</string>
+    <string name="custom_url_scheme">com.yogesh.mediationspace</string>
+</resources>

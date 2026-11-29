@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  CatalogItem,
+  CatalogTrack,
+  OfflineTrackRecord,
+  SyncState,
+  UserPreferences,
+} from './types/catalog';
+import {
+  getDemoUser,
+  isDemoMode,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuthChanges,
+  type AuthSession,
+} from './services/firebase';
+import {
+  downloadTrackForOffline,
+  listOfflineTracks,
+  removeOfflineTrack,
+} from './services/driveAudio';
+import {
+  loadLocalSyncState,
+  markSessionCompleted,
+  saveResumePosition,
+  subscribeSyncState,
+  syncWithFirestore,
+  updatePreferences,
+} from './services/syncStore';
+import { Navigation, type NavTab } from './components/Navigation';
+import { PackDetailModal } from './components/PackDetailModal';
+import { AudioPlayer, type ActivePlayback } from './components/AudioPlayer';
+import { TodayPage } from './pages/TodayPage';
+import { ExplorePage } from './pages/ExplorePage';
+import { SleepPage } from './pages/SleepPage';
+import { MusicPage } from './pages/MusicPage';
+import { ProfilePage } from './pages/ProfilePage';
+
+function buildOfflineMap(): Record<string, OfflineTrackRecord> {
+  const map: Record<string, OfflineTrackRecord> = {};
+  for (const rec of listOfflineTracks()) {
+    map[rec.trackId] = rec;
+  }
+  return map;
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const [syncState, setSyncState] = useState<SyncState>(() => loadLocalSyncState());
+  const [authSession, setAuthSession] = useState<AuthSession>(() => ({
+    user: getDemoUser(),
+    isDemo: isDemoMode(),
+    driveAccessToken: null,
+  }));
+  const [offlineMap, setOfflineMap] = useState<Record<string, OfflineTrackRecord>>(() =>
+    buildOfflineMap(),
+  );
+  const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
+  const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
+
+  const uid = authSession.user?.uid ?? null;
+
+  // Subscribe to local sync state changes
+  useEffect(() => {
+    return subscribeSyncState((next) => setSyncState(next));
+  }, []);
+
+  // Subscribe to Firebase auth changes and sync with Firestore when signed in
+  useEffect(() => {
+    return subscribeToAuthChanges((session) => {
+      setAuthSession(session);
+      if (session.user && !session.isDemo) {
+        void syncWithFirestore(session.user.uid).catch(() => {
+          // Offline or Firestore unavailable; localStorage state remains active
+        });
+      }
+    });
+  }, []);
+
+  // Apply light/dark/system theme class to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    const theme = syncState.preferences.theme;
+
+    const applyTheme = () => {
+      const prefersDark =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const shouldBeDark = theme === 'dark' || (theme === 'system' && prefersDark);
+      root.classList.toggle('dark', shouldBeDark);
+    };
+
+    applyTheme();
+    if (theme === 'system' && typeof window !== 'undefined') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', applyTheme);
+      return () => mq.removeEventListener('change', applyTheme);
+    }
+    return undefined;
+  }, [syncState.preferences.theme]);
+
+  const isSleepNightMode =
+    activeTab === 'sleep' && syncState.preferences.autoSleepNightMode;
+
+  const offlineCount = useMemo(
+    () =>
+      Object.values(offlineMap).filter((r) => r.status === 'downloaded').length,
+    [offlineMap],
+  );
+
+  const handlePlayTrack = useCallback((track: CatalogTrack, item: CatalogItem) => {
+    setActivePlayback({ track, item });
+  }, []);
+
+  const handleDownloadTrack = useCallback(
+    async (track: CatalogTrack) => {
+      await downloadTrackForOffline(track, authSession.driveAccessToken);
+      setOfflineMap(buildOfflineMap());
+    },
+    [authSession.driveAccessToken],
+  );
+
+  const handleRemoveTrackOffline = useCallback(async (trackId: string) => {
+    await removeOfflineTrack(trackId);
+    setOfflineMap(buildOfflineMap());
+  }, []);
+
+  const handleClearAllOffline = useCallback(async () => {
+    const ids = Object.keys(offlineMap);
+    for (const id of ids) {
+      await removeOfflineTrack(id);
+    }
+    setOfflineMap(buildOfflineMap());
+  }, [offlineMap]);
+
+  const handleMarkComplete = useCallback(
+    (trackId: string, packId: string, durationSeconds: number) => {
+      markSessionCompleted(trackId, packId, durationSeconds, uid);
+    },
+    [uid],
+  );
+
+  const handleSaveResume = useCallback(
+    (trackId: string, packId: string, positionSeconds: number, durationSeconds: number) => {
+      saveResumePosition(
+        {
+          trackId,
+          packId,
+          positionSeconds,
+          durationSeconds,
+          completed: false,
+        },
+        uid,
+      );
+    },
+    [uid],
+  );
+
+  const handleUpdatePreferences = useCallback(
+    (partial: Partial<UserPreferences>) => {
+      updatePreferences(partial, uid);
+    },
+    [uid],
+  );
+
+  const handleSignIn = useCallback(async () => {
+    const session = await signInWithGoogle();
+    setAuthSession(session);
+    if (session.user && !session.isDemo) {
+      await syncWithFirestore(session.user.uid).catch(() => {});
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    setAuthSession({
+      user: isDemoMode() ? getDemoUser() : null,
+      isDemo: isDemoMode(),
+      driveAccessToken: null,
+    });
+  }, []);
+
+  const resumeSeconds = activePlayback
+    ? syncState.resumePositions[activePlayback.track.id]?.positionSeconds ?? 0
+    : 0;
+
+  return (
+    <div
+      className={`min-h-screen transition-colors duration-300 ${
+        isSleepNightMode
+          ? 'bg-[#0F172A] text-slate-100'
+          : 'bg-brand-sand dark:bg-brand-dusk text-brand-slate dark:text-slate-100'
+      }`}
+    >
+      <Navigation
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        nightMode={isSleepNightMode}
+        offlineCount={offlineCount}
+      />
+
+      <main
+        className={`md:pl-64 pt-safe ${
+          activePlayback ? 'pb-36 md:pb-24' : 'pb-20 md:pb-8'
+        }`}
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+          {activeTab === 'today' && (
+            <TodayPage
+              syncState={syncState}
+              userName={authSession.user?.displayName}
+              onPlayTrack={handlePlayTrack}
+              onOpenPack={setSelectedPack}
+              onNavigateExplore={() => setActiveTab('meditate')}
+            />
+          )}
+
+          {activeTab === 'meditate' && (
+            <ExplorePage
+              completedTrackIds={syncState.completedTrackIds}
+              offlineMap={offlineMap}
+              onOpenPack={setSelectedPack}
+            />
+          )}
+
+          {activeTab === 'sleep' && (
+            <SleepPage
+              completedTrackIds={syncState.completedTrackIds}
+              offlineMap={offlineMap}
+              sleepTimerMinutes={sleepTimerMinutes}
+              nightMode={isSleepNightMode}
+              onSetSleepTimer={setSleepTimerMinutes}
+              onPlayTrack={handlePlayTrack}
+              onOpenPack={setSelectedPack}
+            />
+          )}
+
+          {activeTab === 'music' && (
+            <MusicPage
+              onPlayTrack={handlePlayTrack}
+              onPlayLocalTrack={setActivePlayback}
+              onOpenPack={setSelectedPack}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <ProfilePage
+              authSession={authSession}
+              syncState={syncState}
+              offlineMap={offlineMap}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onUpdatePreferences={handleUpdatePreferences}
+              onRemoveTrackOffline={handleRemoveTrackOffline}
+              onClearAllOffline={handleClearAllOffline}
+            />
+          )}
+        </div>
+      </main>
+
+      {selectedPack && (
+        <PackDetailModal
+          item={selectedPack}
+          completedTrackIds={syncState.completedTrackIds}
+          currentTrackId={activePlayback?.track.id}
+          offlineMap={offlineMap}
+          nightMode={isSleepNightMode || selectedPack.section === 'sleep'}
+          onClose={() => setSelectedPack(null)}
+          onPlayTrack={handlePlayTrack}
+          onDownloadTrack={handleDownloadTrack}
+          onRemoveTrackOffline={handleRemoveTrackOffline}
+        />
+      )}
+
+      <AudioPlayer
+        playback={activePlayback}
+        driveAccessToken={authSession.driveAccessToken}
+        completedTrackIds={syncState.completedTrackIds}
+        offlineMap={offlineMap}
+        resumeSeconds={resumeSeconds}
+        defaultNightMode={isSleepNightMode}
+        reducedMotion={syncState.preferences.reducedMotion}
+        sleepTimerMinutes={sleepTimerMinutes}
+        onClose={() => setActivePlayback(null)}
+        onSelectTrack={handlePlayTrack}
+        onMarkComplete={handleMarkComplete}
+        onSaveResume={handleSaveResume}
+        onDownloadTrack={handleDownloadTrack}
+        onRemoveTrackOffline={handleRemoveTrackOffline}
+        onClearSleepTimer={() => setSleepTimerMinutes(null)}
+      />
+    </div>
+  );
+}
+
+export default App;
