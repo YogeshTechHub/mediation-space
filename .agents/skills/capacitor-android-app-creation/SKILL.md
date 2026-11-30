@@ -41,18 +41,27 @@ Use this skill whenever building, debugging, or shipping a Capacitor Android APK
   - **Minor changes:** incremented with points (`1.1.0` -> `v1.1`, `1.2.0` -> `v1.2`, `1.2.1` -> `v1.2.1`).
   - Both Android `versionName` (`android/app/build.gradle`) and Web `VITE_APP_VERSION` read cleanly from `package.json`, while Android `versionCode` increments per CI build (`GITHUB_RUN_NUMBER`).
 
-## 3. Hardware Back Button
+## 3. Custom Native Plugins, Permissions & Foreground Services (minSdk 22 / targetSdk 34)
+- **Register custom plugins in `MainActivity.java`:** Any local Capacitor Java plugin (e.g., native media playback service bridge) must be registered via `registerPlugin(MyPlugin.class);` in `MainActivity.onCreate` **before** `super.onCreate(savedInstanceState)` (or inside `init`).
+- **Android 14 (`targetSdkVersion 34`) foreground service rule:** Declaring `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />` is not enough—every `<service>` in `AndroidManifest.xml` must also declare `android:foregroundServiceType="mediaPlayback"` and call `startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)` guarded for API 29+.
+- **Android 13+ (`API 33+`) notifications:** Request `POST_NOTIFICATIONS` at runtime before showing ongoing media or reminder notifications, and handle denial gracefully.
+- **Syncing changes:** Run `npm run cap:sync` (`npm run build && npx cap sync`) after web builds, plugin installs, or `capacitor.config.ts` edits; verify manual edits in `android/` remain intact.
+- See the `android-media-playback` skill for `MediaSession`, audio focus, Bluetooth disconnect, and native sleep timer details.
+
+## 4. Hardware Back Button & In-App APK Updates
 - Install `@capacitor/app` and register `App.addListener('backButton', ...)` in `App.tsx`.
 - Priority order on Back press:
   1. Minimize expanded player if open
   2. Close active modal/sheet if open
   3. Navigate back to the home tab (`today`) if on another tab
   4. Otherwise `App.exitApp()`
+- **APK updates (`src/services/appUpdater.ts`):** Compare installed `App.getInfo().build` (`versionCode`) against GitHub `releases/latest` numeric tag suffix (`android-<run_number>`), link directly to `Meditation-Space.apk` (with `browser_download_url` asset fallback), and open via `_system` / external browser so Android's package installer handles the upgrade cleanly using the same release keystore.
 
-## 4. External Links & Native Platform Awareness
+## 5. External Links & Native Platform Awareness
 - Never render raw `<a href="https://...">` without `target="_blank" rel="noopener noreferrer"` inside Capacitor WebView—tapping it navigates the WebView away from `https://localhost` with no back button.
-- Hide "Download for Android" / APK download buttons when `Capacitor.isNativePlatform()` is `true`.
+- Hide "Download for Android" / APK download buttons when `Capacitor.isNativePlatform()` is `true` (except in-app update prompts when `updateAvailable` is `true`).
 
-## 5. Offline & Error Handling
+## 6. Offline & Error Handling
 - Always wrap download, sign-in, and playback actions in `try / catch` and surface actionable error messages to the user.
 - Attach `onError` handlers to both `<audio>` and `<video>` elements.
+- See `offline-sync-and-testing` for atomic download index updates and Firestore sync rules.

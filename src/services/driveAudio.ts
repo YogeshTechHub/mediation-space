@@ -7,6 +7,35 @@ const OFFLINE_CACHE_NAME = 'mediation-space-audio-v1';
 const OFFLINE_INDEX_KEY = 'mediation_space_offline_tracks';
 const NATIVE_AUDIO_DIR = 'mediation-audio';
 
+export type TrackForAudioResolution = Pick<
+  CatalogTrack,
+  'id' | 'name' | 'mimeType' | 'driveFileId'
+> & {
+  extension?: string;
+};
+
+export interface DownloadTrackOptions {
+  onProgress?: (progressPercent: number) => void;
+}
+
+export interface NativePlaybackSource {
+  url: string;
+  headers?: Record<string, string>;
+  source: 'offline' | 'oauth' | 'public';
+}
+
+type OfflineIndexListener = (index: Record<string, OfflineTrackRecord>) => void;
+const indexListeners = new Set<OfflineIndexListener>();
+const inFlightDownloads = new Map<string, Promise<OfflineTrackRecord>>();
+const progressCallbacks = new Map<string, Set<(progressPercent: number) => void>>();
+
+export function subscribeOfflineIndex(listener: OfflineIndexListener): () => void {
+  indexListeners.add(listener);
+  return () => {
+    indexListeners.delete(listener);
+  };
+}
+
 function readOfflineIndex(): Record<string, OfflineTrackRecord> {
   try {
     const raw = localStorage.getItem(OFFLINE_INDEX_KEY);
@@ -24,9 +53,54 @@ function writeOfflineIndex(index: Record<string, OfflineTrackRecord>): void {
   }
 }
 
-function sanitizeFileName(name: string, fallbackId: string): string {
-  const cleaned = name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  return cleaned || `${fallbackId}.mp3`;
+export function updateOfflineIndex(
+  mutator: (
+    current: Record<string, OfflineTrackRecord>,
+  ) => Record<string, OfflineTrackRecord>,
+): Record<string, OfflineTrackRecord> {
+  const latest = readOfflineIndex();
+  const next = mutator({ ...latest });
+  writeOfflineIndex(next);
+  indexListeners.forEach((listener) => listener(next));
+  return next;
+}
+
+function getTrackExtension(
+  track: Pick<TrackForAudioResolution, 'name' | 'mimeType' | 'extension'>,
+): string {
+  const fromProp = track.extension?.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  if (fromProp) return fromProp;
+
+  const nameMatch = track.name.match(/\.([a-zA-Z0-9]{2,5})$/);
+  if (nameMatch?.[1]) return nameMatch[1].toLowerCase();
+
+  const mime = track.mimeType.toLowerCase();
+  if (mime.includes('video/mp4')) return 'mp4';
+  if (mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac')) return 'm4a';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('flac')) return 'flac';
+  return 'mp3';
+}
+
+export function getNativeTrackFileName(track: TrackForAudioResolution): string {
+  const safeId = track.id.replace(/[^a-zA-Z0-9._-]/g, '_') || 'track';
+  const ext = getTrackExtension(track);
+  return `${safeId}.${ext}`;
+}
+
+function resolveStoredFileName(
+  record: Pick<OfflineTrackRecord, 'fileName' | 'trackId' | 'mimeType'> | null | undefined,
+  fallbackTrack?: TrackForAudioResolution,
+): string {
+  if (record?.fileName && record.fileName.trim().length > 0) {
+    return record.fileName;
+  }
+  if (fallbackTrack) {
+    return getNativeTrackFileName(fallbackTrack);
+  }
+  const safeId = (record?.trackId ?? 'track').replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${safeId}.mp3`;
 }
 
 function buildDriveApiUrl(driveFileId: string, apiKey?: string): string {
@@ -51,12 +125,54 @@ async function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+async function readResponseBlobWithProgress(
+  response: Response,
+  mimeType: string,
+  onProgress: (percent: number) => void,
+): Promise<Blob> {
+  const contentLengthHeader = response.headers.get('content-length');
+  const totalBytes = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : 0;
+
+  if (!response.body || typeof response.body.getReader !== 'function' || !Number.isFinite(totalBytes) || totalBytes <= 0) {
+    const blob = await response.blob();
+    onProgress(100);
+    return blob;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let receivedBytes = 0;
+  let lastReportedPercent = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      receivedBytes += value.byteLength;
+      const percent = Math.min(99, Math.round((receivedBytes / totalBytes) * 100));
+      if (percent > lastReportedPercent) {
+        lastReportedPercent = percent;
+        onProgress(percent);
+      }
+    }
+  }
+
+  const parts: BlobPart[] = chunks.map(
+    (chunk) => chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength) as ArrayBuffer,
+  );
+  return new Blob(parts, { type: mimeType || 'audio/mpeg' });
+}
+
 async function fetchDriveAudioBlob(
   driveFileId: string,
+  mimeType: string,
   oauthToken?: string | null,
+  onProgress?: (percent: number) => void,
 ): Promise<Blob> {
   const token = oauthToken ?? getStoredDriveAccessToken();
   const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
+  const report = onProgress ?? (() => {});
 
   // 1. Prefer authenticated Drive v3 API when user has an OAuth token
   if (token) {
@@ -66,7 +182,7 @@ async function fetchDriveAudioBlob(
       },
     });
     if (authedResponse.ok) {
-      return await authedResponse.blob();
+      return await readResponseBlobWithProgress(authedResponse, mimeType, report);
     }
   }
 
@@ -74,7 +190,7 @@ async function fetchDriveAudioBlob(
   if (apiKey) {
     const keyResponse = await fetch(buildDriveApiUrl(driveFileId, apiKey));
     if (keyResponse.ok) {
-      return await keyResponse.blob();
+      return await readResponseBlobWithProgress(keyResponse, mimeType, report);
     }
   }
 
@@ -85,16 +201,89 @@ async function fetchDriveAudioBlob(
       `Unable to stream Google Drive file (${driveFileId}): HTTP ${publicResponse.status}`,
     );
   }
-  return await publicResponse.blob();
+  return await readResponseBlobWithProgress(publicResponse, mimeType, report);
 }
 
 export function getOfflineTrackRecord(trackId: string): OfflineTrackRecord | null {
   const index = readOfflineIndex();
-  return index[trackId] ?? null;
+  const record = index[trackId] ?? null;
+  if (record && record.status === 'downloading' && !inFlightDownloads.has(trackId)) {
+    const reconciled = updateOfflineIndex((current) => {
+      const existing = current[trackId];
+      if (!existing || existing.status !== 'downloading') return current;
+      return {
+        ...current,
+        [trackId]: {
+          ...existing,
+          status: 'not_downloaded',
+          progressPercent: undefined,
+        },
+      };
+    });
+    return reconciled[trackId] ?? null;
+  }
+  return record;
 }
 
 export function listOfflineTracks(): OfflineTrackRecord[] {
-  return Object.values(readOfflineIndex());
+  const current = readOfflineIndex();
+  const hasStaleDownloading = Object.values(current).some(
+    (rec) => rec.status === 'downloading' && !inFlightDownloads.has(rec.trackId),
+  );
+  if (hasStaleDownloading) {
+    const reconciled = updateOfflineIndex((latest) => {
+      const next = { ...latest };
+      for (const [id, rec] of Object.entries(next)) {
+        if (rec.status === 'downloading' && !inFlightDownloads.has(id)) {
+          next[id] = {
+            ...rec,
+            status: 'not_downloaded',
+            progressPercent: undefined,
+          };
+        }
+      }
+      return next;
+    });
+    return Object.values(reconciled);
+  }
+  return Object.values(current);
+}
+
+export async function reconcileOfflineIndex(): Promise<Record<string, OfflineTrackRecord>> {
+  const current = readOfflineIndex();
+  const updates: Record<string, OfflineTrackRecord> = {};
+
+  for (const [trackId, record] of Object.entries(current)) {
+    if (record.status === 'downloading' && !inFlightDownloads.has(trackId)) {
+      updates[trackId] = {
+        ...record,
+        status: 'not_downloaded',
+        progressPercent: undefined,
+      };
+      continue;
+    }
+
+    if (record.status === 'downloaded') {
+      const exists = await isTrackDownloaded(trackId);
+      if (!exists) {
+        updates[trackId] = {
+          ...record,
+          status: 'not_downloaded',
+          localUri: undefined,
+          progressPercent: undefined,
+        };
+      }
+    }
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return current;
+  }
+
+  return updateOfflineIndex((latest) => ({
+    ...latest,
+    ...updates,
+  }));
 }
 
 export async function isTrackDownloaded(trackId: string): Promise<boolean> {
@@ -105,7 +294,7 @@ export async function isTrackDownloaded(trackId: string): Promise<boolean> {
 
   if (Capacitor.isNativePlatform()) {
     try {
-      const fileName = sanitizeFileName(record.fileName, trackId);
+      const fileName = resolveStoredFileName(record);
       await Filesystem.stat({
         path: `${NATIVE_AUDIO_DIR}/${fileName}`,
         directory: Directory.Data,
@@ -116,7 +305,7 @@ export async function isTrackDownloaded(trackId: string): Promise<boolean> {
     }
   }
 
-  if ('caches' in window) {
+  if (typeof window !== 'undefined' && 'caches' in window) {
     const cache = await caches.open(OFFLINE_CACHE_NAME);
     const match = await cache.match(buildDriveApiUrl(record.driveFileId));
     return Boolean(match);
@@ -126,12 +315,60 @@ export async function isTrackDownloaded(trackId: string): Promise<boolean> {
 }
 
 /**
- * Resolves a playable audio URL for a track.
- * Always checks offline cache (Capacitor Filesystem on Android, Cache API on Web)
+ * Resolves a native playback source for Android ExoPlayer without buffering
+ * entire audio streams into JavaScript RAM.
+ */
+export async function resolveNativePlaybackSource(
+  track: TrackForAudioResolution,
+  driveAccessToken?: string | null,
+): Promise<NativePlaybackSource> {
+  const record = getOfflineTrackRecord(track.id);
+
+  if (Capacitor.isNativePlatform() && record?.status === 'downloaded') {
+    try {
+      const fileName = resolveStoredFileName(record, track);
+      await Filesystem.stat({
+        path: `${NATIVE_AUDIO_DIR}/${fileName}`,
+        directory: Directory.Data,
+      });
+      const uriResult = await Filesystem.getUri({
+        path: `${NATIVE_AUDIO_DIR}/${fileName}`,
+        directory: Directory.Data,
+      });
+      return {
+        url: uriResult.uri,
+        source: 'offline',
+      };
+    } catch {
+      // Fall through to network streaming if native file is missing
+    }
+  }
+
+  const token = driveAccessToken ?? getStoredDriveAccessToken();
+  if (token) {
+    return {
+      url: buildDriveApiUrl(track.driveFileId),
+      headers: { Authorization: `Bearer ${token}` },
+      source: 'oauth',
+    };
+  }
+
+  const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
+  return {
+    url: apiKey
+      ? buildDriveApiUrl(track.driveFileId, apiKey)
+      : buildPublicShareFallbackUrl(track.driveFileId),
+    source: 'public',
+  };
+}
+
+/**
+ * Resolves a playable audio URL for WebView <audio>/<video> playback.
+ * Checks offline cache (Capacitor Filesystem on Android, Cache API on Web)
  * before falling back to authenticated or public Google Drive streaming.
  */
 export async function resolveTrackAudioUrl(
-  track: Pick<CatalogTrack, 'id' | 'name' | 'mimeType' | 'driveFileId'>,
+  track: TrackForAudioResolution,
   oauthToken?: string | null,
 ): Promise<{ url: string; source: 'offline' | 'oauth' | 'public'; revoke?: () => void }> {
   const record = getOfflineTrackRecord(track.id);
@@ -139,7 +376,7 @@ export async function resolveTrackAudioUrl(
   // 1. Check native Capacitor Filesystem cache first on Android/iOS
   if (Capacitor.isNativePlatform() && record?.status === 'downloaded') {
     try {
-      const fileName = sanitizeFileName(record.fileName || track.name, track.id);
+      const fileName = resolveStoredFileName(record, track);
       const uriResult = await Filesystem.getUri({
         path: `${NATIVE_AUDIO_DIR}/${fileName}`,
         directory: Directory.Data,
@@ -154,7 +391,7 @@ export async function resolveTrackAudioUrl(
   }
 
   // 2. Check Web Cache API before network
-  if (!Capacitor.isNativePlatform() && 'caches' in window) {
+  if (!Capacitor.isNativePlatform() && typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cache = await caches.open(OFFLINE_CACHE_NAME);
       const cachedResponse = await cache.match(buildDriveApiUrl(track.driveFileId));
@@ -203,33 +440,126 @@ export async function resolveTrackAudioUrl(
   };
 }
 
-export async function downloadTrackForOffline(
-  track: Pick<CatalogTrack, 'id' | 'name' | 'mimeType' | 'driveFileId'>,
-  oauthToken?: string | null,
-): Promise<OfflineTrackRecord> {
-  const index = readOfflineIndex();
-  const fileName = sanitizeFileName(track.name, track.id);
-
-  index[track.id] = {
-    trackId: track.id,
-    driveFileId: track.driveFileId,
-    fileName,
-    mimeType: track.mimeType,
-    status: 'downloading',
-  };
-  writeOfflineIndex(index);
-
-  try {
-    const blob = await fetchDriveAudioBlob(track.driveFileId, oauthToken);
-
-    if (Capacitor.isNativePlatform()) {
-      const base64Data = await blobToBase64(blob);
-      const writeResult = await Filesystem.writeFile({
+async function cleanupPartialFile(trackId: string, fileName: string, driveFileId: string): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Filesystem.deleteFile({
         path: `${NATIVE_AUDIO_DIR}/${fileName}`,
-        data: base64Data,
         directory: Directory.Data,
-        recursive: true,
       });
+    } catch {
+      // Ignore missing partial file
+    }
+  } else if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await caches.open(OFFLINE_CACHE_NAME);
+      await cache.delete(buildDriveApiUrl(driveFileId));
+    } catch {
+      // Ignore cache delete errors
+    }
+  }
+  void trackId;
+}
+
+export async function downloadTrackForOffline(
+  track: TrackForAudioResolution,
+  oauthToken?: string | null,
+  options?: DownloadTrackOptions | ((progressPercent: number) => void),
+): Promise<OfflineTrackRecord> {
+  const onProgress =
+    typeof options === 'function' ? options : options?.onProgress;
+
+  if (onProgress) {
+    let listeners = progressCallbacks.get(track.id);
+    if (!listeners) {
+      listeners = new Set();
+      progressCallbacks.set(track.id, listeners);
+    }
+    listeners.add(onProgress);
+  }
+
+  const existingInFlight = inFlightDownloads.get(track.id);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const fileName = getNativeTrackFileName(track);
+
+  const emitProgress = (percent: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    progressCallbacks.get(track.id)?.forEach((cb) => cb(clamped));
+    updateOfflineIndex((current) => {
+      const rec = current[track.id];
+      if (!rec || rec.status !== 'downloading') return current;
+      return {
+        ...current,
+        [track.id]: {
+          ...rec,
+          progressPercent: clamped,
+        },
+      };
+    });
+  };
+
+  const downloadPromise = (async (): Promise<OfflineTrackRecord> => {
+    updateOfflineIndex((current) => ({
+      ...current,
+      [track.id]: {
+        trackId: track.id,
+        driveFileId: track.driveFileId,
+        fileName,
+        mimeType: track.mimeType,
+        status: 'downloading',
+        progressPercent: 0,
+      },
+    }));
+
+    try {
+      const blob = await fetchDriveAudioBlob(
+        track.driveFileId,
+        track.mimeType,
+        oauthToken,
+        emitProgress,
+      );
+
+      if (Capacitor.isNativePlatform()) {
+        const base64Data = await blobToBase64(blob);
+        const writeResult = await Filesystem.writeFile({
+          path: `${NATIVE_AUDIO_DIR}/${fileName}`,
+          data: base64Data,
+          directory: Directory.Data,
+          recursive: true,
+        });
+
+        const completedRecord: OfflineTrackRecord = {
+          trackId: track.id,
+          driveFileId: track.driveFileId,
+          fileName,
+          mimeType: track.mimeType,
+          status: 'downloaded',
+          sizeBytes: blob.size,
+          localUri: writeResult.uri,
+          downloadedAt: new Date().toISOString(),
+          progressPercent: 100,
+        };
+        updateOfflineIndex((current) => ({
+          ...current,
+          [track.id]: completedRecord,
+        }));
+        progressCallbacks.get(track.id)?.forEach((cb) => cb(100));
+        return completedRecord;
+      }
+
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cache = await caches.open(OFFLINE_CACHE_NAME);
+        const response = new Response(blob, {
+          headers: {
+            'Content-Type': track.mimeType || 'audio/mpeg',
+            'Content-Length': String(blob.size),
+          },
+        });
+        await cache.put(buildDriveApiUrl(track.driveFileId), response);
+      }
 
       const completedRecord: OfflineTrackRecord = {
         trackId: track.id,
@@ -238,67 +568,55 @@ export async function downloadTrackForOffline(
         mimeType: track.mimeType,
         status: 'downloaded',
         sizeBytes: blob.size,
-        localUri: writeResult.uri,
         downloadedAt: new Date().toISOString(),
+        progressPercent: 100,
       };
-      index[track.id] = completedRecord;
-      writeOfflineIndex(index);
+      updateOfflineIndex((current) => ({
+        ...current,
+        [track.id]: completedRecord,
+      }));
+      progressCallbacks.get(track.id)?.forEach((cb) => cb(100));
       return completedRecord;
-    }
-
-    if ('caches' in window) {
-      const cache = await caches.open(OFFLINE_CACHE_NAME);
-      const response = new Response(blob, {
-        headers: {
-          'Content-Type': track.mimeType || 'audio/mpeg',
-          'Content-Length': String(blob.size),
+    } catch (error) {
+      await cleanupPartialFile(track.id, fileName, track.driveFileId);
+      const message = error instanceof Error ? error.message : 'Download failed';
+      updateOfflineIndex((current) => ({
+        ...current,
+        [track.id]: {
+          trackId: track.id,
+          driveFileId: track.driveFileId,
+          fileName,
+          mimeType: track.mimeType,
+          status: 'error',
+          error: message,
+          errorMessage: message,
         },
-      });
-      await cache.put(buildDriveApiUrl(track.driveFileId), response);
+      }));
+      throw error;
+    } finally {
+      inFlightDownloads.delete(track.id);
+      progressCallbacks.delete(track.id);
     }
+  })();
 
-    const completedRecord: OfflineTrackRecord = {
-      trackId: track.id,
-      driveFileId: track.driveFileId,
-      fileName,
-      mimeType: track.mimeType,
-      status: 'downloaded',
-      sizeBytes: blob.size,
-      downloadedAt: new Date().toISOString(),
-    };
-    index[track.id] = completedRecord;
-    writeOfflineIndex(index);
-    return completedRecord;
-  } catch (error) {
-    const failedRecord: OfflineTrackRecord = {
-      trackId: track.id,
-      driveFileId: track.driveFileId,
-      fileName,
-      mimeType: track.mimeType,
-      status: 'error',
-      error: error instanceof Error ? error.message : 'Download failed',
-    };
-    index[track.id] = failedRecord;
-    writeOfflineIndex(index);
-    throw error;
-  }
+  inFlightDownloads.set(track.id, downloadPromise);
+  return downloadPromise;
 }
 
 export async function removeOfflineTrack(trackId: string): Promise<void> {
-  const index = readOfflineIndex();
-  const existing = index[trackId];
+  const existing = readOfflineIndex()[trackId];
   if (!existing) return;
 
   if (Capacitor.isNativePlatform()) {
     try {
       await Filesystem.deleteFile({
-        path: `${NATIVE_AUDIO_DIR}/${sanitizeFileName(existing.fileName, trackId)}`,
+        path: `${NATIVE_AUDIO_DIR}/${resolveStoredFileName(existing)}`,
         directory: Directory.Data,
       });
     } catch {
       // File may already be deleted
     }
-  } else if ('caches' in window) {
+  } else if (typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cache = await caches.open(OFFLINE_CACHE_NAME);
       await cache.delete(buildDriveApiUrl(existing.driveFileId));
@@ -307,8 +625,11 @@ export async function removeOfflineTrack(trackId: string): Promise<void> {
     }
   }
 
-  delete index[trackId];
-  writeOfflineIndex(index);
+  updateOfflineIndex((current) => {
+    const next = { ...current };
+    delete next[trackId];
+    return next;
+  });
 }
 
 export interface MediaSessionHandlers {
@@ -378,4 +699,3 @@ export function clearMediaSession(): void {
   navigator.mediaSession.metadata = null;
   navigator.mediaSession.playbackState = 'none';
 }
-

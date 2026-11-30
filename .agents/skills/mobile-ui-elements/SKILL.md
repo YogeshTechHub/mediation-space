@@ -20,8 +20,14 @@ Use this skill when designing, reviewing, or fixing UI components for responsive
 ## 3. Dynamic Viewport Units (`dvh`)
 - Use `min-h-dvh` and `max-h-[90dvh]` / `max-h-[40dvh]` instead of `vh` so mobile browser address bars and Android software keyboards do not clip content.
 
-## 4. Navigation, Labels & Touch Targets
+## 4. Navigation, Labels, Touch Targets & Accessibility
 - Keep sidebar and tab labels concise (1–2 words, e.g. `Vethathiri`) to avoid bulky wrapping or truncation.
-- Ensure interactive buttons/controls have at least `44×44px` tap targets (`min-h-[44px]`).
-- Use `flex-wrap gap-2` on header and action rows so narrow `<380px` screens wrap gracefully.
+- Ensure interactive buttons, timestamp bookmark pills, filter chips, and icon controls have at least `44×44px` tap targets (`min-h-[44px]` / expanded hit padding).
+- Use `flex-wrap gap-2` on header, tag, bookmark, and action rows so narrow `<380px` screens wrap gracefully without horizontal overflow.
 - Never nest clickable `<span>` or `<button>` elements inside another `<button>`.
+- **Icons & Semantics:** Use `lucide-react` vector SVG icons (never raw emojis for structural navigation or controls). Add `aria-hidden="true"` to decorative icons beside visible text, and provide descriptive `aria-label` + `aria-pressed` / `aria-expanded` on icon-only and toggle controls (Play/Pause, Loop, Bookmark, Favourite, Download, Sleep Timer, Close).
+
+## 5. Three-Theme Contrast, States & Reduced Motion
+- **Light, Dark, and Sleep Night Mode parity:** Verify `>=4.5:1` text contrast and visible card borders/dividers across **all three** surface modes (`light`, `dark`, and Sleep `nightMode` `#0F172A`). Do not rely on color alone for active/selected states—pair with border, icon, badge, or font weight.
+- **Stable press states:** Use opacity/color/subtle elevation transitions rather than layout-shifting transforms that jitter surrounding cards.
+- **Reduced motion:** Respect both `@media (prefers-reduced-motion: reduce)` (`src/index.css`) and `syncState.preferences.reducedMotion` on `BreathingOrb` and overlay transitions.

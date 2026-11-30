@@ -77,6 +77,10 @@ export interface CatalogData {
 
 export type ThemeMode = 'light' | 'dark' | 'sleep' | 'system';
 
+export type PlaybackMode = 'off' | 'play_next' | 'repeat_track' | 'repeat_queue';
+
+export type TodayTimeGroup = 'day' | 'night';
+
 export interface UserPreferences {
   theme: ThemeMode;
   reminderEnabled: boolean;
@@ -84,6 +88,7 @@ export interface UserPreferences {
   defaultDurationMinutes: number;
   autoSleepNightMode: boolean;
   reducedMotion: boolean;
+  playbackMode: PlaybackMode;
 }
 
 export interface SessionProgress {
@@ -94,6 +99,32 @@ export interface SessionProgress {
   completed: boolean;
   completedAt?: string;
   updatedAt: string;
+}
+
+export interface TrackBookmark {
+  id: string;
+  trackId: string;
+  packId: string;
+  positionSeconds: number;
+  label: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecentTrackRecord {
+  trackId: string;
+  packId: string;
+  playedAt: string;
+}
+
+export interface VethathiriSyncState {
+  completedTrackIds: string[];
+  resumePositions: Record<string, SessionProgress>;
+  bookmarksByTrackId: Record<string, TrackBookmark[]>;
+  favouriteTrackIds: string[];
+  recentTracks: RecentTrackRecord[];
+  lastPlayedTrackId: string | null;
 }
 
 export interface StreakData {
@@ -120,7 +151,9 @@ export interface OfflineTrackRecord {
   sizeBytes?: number;
   localUri?: string;
   downloadedAt?: string;
+  progressPercent?: number;
   error?: string;
+  errorMessage?: string;
 }
 
 export interface SyncState {
@@ -128,6 +161,12 @@ export interface SyncState {
   streaks: StreakData;
   completedTrackIds: string[];
   resumePositions: Record<string, SessionProgress>;
+  dayResumePositions: Record<string, SessionProgress>;
+  nightResumePositions: Record<string, SessionProgress>;
+  favouriteTrackIds: string[];
+  recentTracks: RecentTrackRecord[];
+  vethathiri: VethathiriSyncState;
+  migrationVersion: number;
   lastSyncedAt: string | null;
   pendingSync: boolean;
 }

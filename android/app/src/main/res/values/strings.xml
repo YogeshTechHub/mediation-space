@@ -4,4 +4,5 @@
     <string name="title_activity_main">Mediation Space</string>
     <string name="package_name">com.yogesh.mediationspace</string>
     <string name="custom_url_scheme">com.yogesh.mediationspace</string>
+    <string name="media_notification_channel_name">Audio Playback</string>
 </resources>

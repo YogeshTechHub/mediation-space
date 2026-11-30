@@ -1,37 +1,63 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import {
+  Bookmark,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Download,
+  Heart,
+  ListOrdered,
   Loader2,
+  LogIn,
   Moon,
   Pause,
+  Pencil,
   Play,
+  RefreshCw,
   Repeat,
+  Repeat1,
   RotateCcw,
   RotateCw,
   SkipBack,
   SkipForward,
   Sun,
   Timer,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/catalog';
+import type {
+  CatalogItem,
+  CatalogTrack,
+  OfflineTrackRecord,
+  PlaybackMode,
+  TrackBookmark,
+} from '../types/catalog';
 import {
   clearMediaSession,
+  resolveNativePlaybackSource,
   resolveTrackAudioUrl,
   updateMediaSession,
 } from '../services/driveAudio';
-import { formatTime, getTrackDisplayTitle, isVideoTrack } from '../data/catalog';
+import { NativeAudioPlayer, type NativePauseReason } from '../services/nativeAudio';
+import {
+  formatTime,
+  getTrackDisplayTitle,
+  isVethathiriItem,
+  isVideoTrack,
+} from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
 
 export interface PlayTrackOptions {
   loop?: boolean;
   nightMode?: boolean;
+  playbackMode?: PlaybackMode;
+  startPositionSeconds?: number;
 }
 
 export interface ActivePlayback {
@@ -40,9 +66,11 @@ export interface ActivePlayback {
   localObjectUrl?: string;
   localUrls?: Record<string, string>;
   nightMode?: boolean;
+  startPositionSeconds?: number;
+  playSessionNonce?: number;
 }
 
-interface AudioPlayerProps {
+export interface AudioPlayerProps {
   playback: ActivePlayback | null;
   driveAccessToken: string | null;
   completedTrackIds: string[];
@@ -50,20 +78,125 @@ interface AudioPlayerProps {
   resumeSeconds?: number;
   defaultNightMode: boolean;
   reducedMotion: boolean;
-  sleepTimerMinutes: number | null;
-  autoPlayNext: boolean;
-  onToggleAutoPlayNext: () => void;
-  isLooping: boolean;
-  onToggleLoop: () => void;
+  playbackMode: PlaybackMode;
+  onChangePlaybackMode: (mode: PlaybackMode) => void;
+  sleepTimerStopAtMs: number | null;
+  sleepTimerRemainingSeconds: number | null;
+  onSetSleepTimer?: (minutes: number | null) => void;
+  onClearSleepTimer: () => void;
+  vethathiriBookmarks?: TrackBookmark[];
+  onAddBookmark?: (
+    trackId: string,
+    packId: string,
+    positionSeconds: number,
+    label?: string,
+  ) => void;
+  onUpdateBookmark?: (
+    trackId: string,
+    bookmarkId: string,
+    label: string,
+  ) => void;
+  onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
+  isFavourite?: boolean;
+  onToggleFavourite?: (trackId: string) => void;
+  onSignIn?: () => Promise<void>;
+  isDemoAuth?: boolean;
   isExpanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   onClose: () => void;
   onSelectTrack: (track: CatalogTrack, item: CatalogItem) => void;
-  onMarkComplete: (trackId: string, packId: string, durationSeconds: number) => void;
-  onSaveResume: (trackId: string, packId: string, positionSeconds: number, durationSeconds: number) => void;
+  onMarkComplete: (
+    trackId: string,
+    packId: string,
+    durationSeconds: number,
+    playSessionId?: string,
+  ) => void;
+  onSaveResume: (
+    trackId: string,
+    packId: string,
+    positionSeconds: number,
+    durationSeconds: number,
+  ) => void;
+  onRecordRecent?: (trackId: string, packId: string) => void;
   onDownloadTrack: (track: CatalogTrack) => Promise<void>;
   onRemoveTrackOffline: (trackId: string) => Promise<void>;
-  onClearSleepTimer: () => void;
+  onPlaybackActiveChange?: (isPlaying: boolean) => void;
+}
+
+const PLAYBACK_MODE_OPTIONS: Array<{
+  mode: PlaybackMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { mode: 'off', label: 'Off', shortLabel: 'Off' },
+  { mode: 'play_next', label: 'Play next', shortLabel: 'Next' },
+  { mode: 'repeat_track', label: 'Repeat track', shortLabel: '1×' },
+  { mode: 'repeat_queue', label: 'Repeat queue', shortLabel: 'Queue' },
+];
+
+const SLEEP_TIMER_PRESETS: Array<{ label: string; minutes: number | null }> = [
+  { label: 'Off', minutes: null },
+  { label: '15m', minutes: 15 },
+  { label: '30m', minutes: 30 },
+  { label: '45m', minutes: 45 },
+  { label: '60m', minutes: 60 },
+];
+
+function createPlaySessionId(trackId: string): string {
+  return `ps_${trackId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getNextPlaybackMode(current: PlaybackMode): PlaybackMode {
+  const idx = PLAYBACK_MODE_OPTIONS.findIndex((opt) => opt.mode === current);
+  const nextIdx = idx >= 0 ? (idx + 1) % PLAYBACK_MODE_OPTIONS.length : 0;
+  return PLAYBACK_MODE_OPTIONS[nextIdx].mode;
+}
+
+function formatCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs
+      .toString()
+      .padStart(2, '0')}`;
+  }
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function formatStopClockTime(epochMs: number): string {
+  try {
+    return new Date(epochMs).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function looksLikeAuthOrDriveError(message: string | null): boolean {
+  if (!message) return false;
+  return /401|403|auth|sign.?in|permission|token|drive|unauthorized|forbidden|unavailable/i.test(
+    message,
+  );
+}
+
+function PlaybackModeIcon({
+  mode,
+  className = 'w-4 h-4',
+}: {
+  mode: PlaybackMode;
+  className?: string;
+}) {
+  if (mode === 'repeat_track') {
+    return <Repeat1 className={className} aria-hidden="true" />;
+  }
+  if (mode === 'play_next') {
+    return <ListOrdered className={className} aria-hidden="true" />;
+  }
+  return <Repeat className={className} aria-hidden="true" />;
 }
 
 export function AudioPlayer({
@@ -74,26 +207,46 @@ export function AudioPlayer({
   resumeSeconds = 0,
   defaultNightMode,
   reducedMotion,
-  sleepTimerMinutes,
-  isLooping,
-  onToggleLoop,
-  autoPlayNext,
-  onToggleAutoPlayNext,
+  playbackMode,
+  onChangePlaybackMode,
+  sleepTimerStopAtMs,
+  sleepTimerRemainingSeconds,
+  onSetSleepTimer,
+  onClearSleepTimer,
+  vethathiriBookmarks = [],
+  onAddBookmark,
+  onUpdateBookmark,
+  onDeleteBookmark,
+  isFavourite = false,
+  onToggleFavourite,
+  onSignIn,
+  isDemoAuth = false,
   isExpanded: controlledExpanded,
   onExpandedChange,
   onClose,
   onSelectTrack,
   onMarkComplete,
   onSaveResume,
+  onRecordRecent,
   onDownloadTrack,
   onRemoveTrackOffline,
-  onClearSleepTimer,
+  onPlaybackActiveChange,
 }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const revokeRef = useRef<(() => void) | undefined>(undefined);
-  const autoCompletedRef = useRef<string | null>(null);
+
+  const playSessionIdRef = useRef<string>('');
+  const autoCompletedSessionRef = useRef<string | null>(null);
+  const recordedRecentSessionRef = useRef<string | null>(null);
   const lastResumeSavedRef = useRef<number>(0);
+  const lastPosRef = useRef<number>(0);
+  const lastDurRef = useRef<number>(0);
+  const initialResumeRef = useRef<number>(0);
+  const loadedSignatureRef = useRef<string | null>(null);
+  const isSwitchingNativeRef = useRef<boolean>(false);
+  const nativeReadyRef = useRef<boolean>(false);
+  const webSleepFadeTotalMsRef = useRef<number>(10_000);
 
   const [internalExpanded, setInternalExpanded] = useState(false);
   const isExpanded = controlledExpanded ?? internalExpanded;
@@ -107,32 +260,87 @@ export function AudioPlayer({
     },
     [onExpandedChange],
   );
+
   const [playerNightMode, setPlayerNightMode] = useState(defaultNightMode);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [sourceType, setSourceType] = useState<'offline' | 'oauth' | 'public' | 'local'>('public');
+  const [sourceType, setSourceType] = useState<'offline' | 'oauth' | 'public' | 'local'>(
+    'public',
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [nativePauseReason, setNativePauseReason] = useState<NativePauseReason>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadErrorMsg, setDownloadErrorMsg] = useState<string | null>(null);
+  const [completedThisPlaythrough, setCompletedThisPlaythrough] = useState(false);
+  const [retryCounter, setRetryCounter] = useState(0);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [showSleepPicker, setShowSleepPicker] = useState(false);
+
+  // Vethathiri-only bookmark UI state
+  const [bookmarkLabelInput, setBookmarkLabelInput] = useState('');
+  const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
+  const [editingBookmarkLabel, setEditingBookmarkLabel] = useState('');
 
   const track = playback?.track ?? null;
   const item = playback?.item ?? null;
   const isVideo = track ? isVideoTrack(track) : false;
+  const isVethathiri = isVethathiriItem(item);
+  const isNativePlatform = Capacitor.isNativePlatform();
+  const isNativeAudio = Boolean(
+    isNativePlatform && playback && track && !isVideo && !playback.localObjectUrl,
+  );
 
   const trackIndex =
     track && item ? item.tracks.findIndex((t) => t.id === track.id) : -1;
-  const prevTrack =
-    item && trackIndex > 0 ? item.tracks[trackIndex - 1] : null;
+  const prevTrack = item && trackIndex > 0 ? item.tracks[trackIndex - 1] : null;
   const nextTrack =
     item && trackIndex >= 0 && trackIndex < item.tracks.length - 1
       ? item.tracks[trackIndex + 1]
       : null;
 
-  const repeatOne = isLooping && (!autoPlayNext || item?.tracks.length === 1);
-  const isCompleted = track ? completedTrackIds.includes(track.id) : false;
-  const isDownloaded = track ? offlineMap[track.id]?.status === 'downloaded' : false;
+  const isCompletedBefore = track ? completedTrackIds.includes(track.id) : false;
+  const offlineRecord = track ? offlineMap[track.id] : undefined;
+  const offlineStatus = offlineRecord?.status ?? 'not_downloaded';
+  const isDownloaded = offlineStatus === 'downloaded';
+  const isOfflineSaving = offlineStatus === 'downloading' || isDownloading;
+  const offlineProgressPercent = offlineRecord?.progressPercent;
+  const effectiveDownloadError =
+    offlineStatus === 'error'
+      ? offlineRecord?.errorMessage || offlineRecord?.error || 'Offline download failed.'
+      : downloadErrorMsg;
+
+  // Keep latest callbacks/values in refs for native plugin event listeners
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const trackRef = useRef(track);
+  trackRef.current = track;
+  const itemRef = useRef(item);
+  itemRef.current = item;
+  const isNativeAudioRef = useRef(isNativeAudio);
+  isNativeAudioRef.current = isNativeAudio;
+  const playbackModeRef = useRef(playbackMode);
+  playbackModeRef.current = playbackMode;
+  const prevTrackRef = useRef(prevTrack);
+  prevTrackRef.current = prevTrack;
+  const nextTrackRef = useRef(nextTrack);
+  nextTrackRef.current = nextTrack;
+  const onMarkCompleteRef = useRef(onMarkComplete);
+  onMarkCompleteRef.current = onMarkComplete;
+  const onSaveResumeRef = useRef(onSaveResume);
+  onSaveResumeRef.current = onSaveResume;
+  const onSelectTrackRef = useRef(onSelectTrack);
+  onSelectTrackRef.current = onSelectTrack;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onRecordRecentRef = useRef(onRecordRecent);
+  onRecordRecentRef.current = onRecordRecent;
+  const onClearSleepTimerRef = useRef(onClearSleepTimer);
+  onClearSleepTimerRef.current = onClearSleepTimer;
+  const resumeSecondsRef = useRef(resumeSeconds);
+  resumeSecondsRef.current = resumeSeconds;
 
   useEffect(() => {
     setPlayerNightMode(
@@ -140,36 +348,344 @@ export function AudioPlayer({
     );
   }, [playback?.nightMode, defaultNightMode, item?.section]);
 
+  useEffect(() => {
+    onPlaybackActiveChange?.(Boolean(playback && isPlaying));
+  }, [playback, isPlaying, onPlaybackActiveChange]);
+
   const getActiveMediaElement = useCallback((): HTMLMediaElement | null => {
     return isVideo ? videoRef.current : audioRef.current;
   }, [isVideo]);
 
-  useEffect(() => {
-    const el = getActiveMediaElement();
-    if (el) {
-      el.loop = repeatOne;
-    }
-  }, [repeatOne, mediaUrl, getActiveMediaElement]);
+  const resetPlaythroughSession = useCallback((trackId: string) => {
+    playSessionIdRef.current = createPlaySessionId(trackId);
+    autoCompletedSessionRef.current = null;
+    recordedRecentSessionRef.current = null;
+    setCompletedThisPlaythrough(false);
+  }, []);
 
-  // Resolve URL whenever track changes
+  const recordRecentOnceForSession = useCallback((trackId: string, packId: string) => {
+    if (recordedRecentSessionRef.current === playSessionIdRef.current) return;
+    recordedRecentSessionRef.current = playSessionIdRef.current;
+    onRecordRecentRef.current?.(trackId, packId);
+  }, []);
+
+  const handleProgressTick = useCallback((pos: number, dur: number) => {
+    const activeTrack = trackRef.current;
+    const activeItem = itemRef.current;
+    if (!activeTrack || !activeItem) return;
+
+    // Save resume position every 10 seconds
+    if (dur > 0 && Math.abs(pos - lastResumeSavedRef.current) >= 10) {
+      lastResumeSavedRef.current = pos;
+      onSaveResumeRef.current(activeTrack.id, activeItem.id, pos, dur);
+    }
+
+    // Auto-mark complete at >= 90% once per playthrough session
+    const sessionId = playSessionIdRef.current;
+    if (
+      dur > 0 &&
+      pos / dur >= 0.9 &&
+      sessionId &&
+      autoCompletedSessionRef.current !== sessionId
+    ) {
+      autoCompletedSessionRef.current = sessionId;
+      setCompletedThisPlaythrough(true);
+      onMarkCompleteRef.current(activeTrack.id, activeItem.id, dur, sessionId);
+    }
+  }, []);
+
+  const handleTrackEnded = useCallback(() => {
+    const activeTrack = trackRef.current;
+    const activeItem = itemRef.current;
+    if (!activeTrack || !activeItem) return;
+
+    const dur = lastDurRef.current || activeTrack.durationSeconds || 60;
+    const sessionId = playSessionIdRef.current;
+    if (sessionId && autoCompletedSessionRef.current !== sessionId) {
+      autoCompletedSessionRef.current = sessionId;
+      setCompletedThisPlaythrough(true);
+      onMarkCompleteRef.current(activeTrack.id, activeItem.id, dur, sessionId);
+    }
+
+    const mode = playbackModeRef.current;
+
+    if (
+      mode === 'repeat_track' ||
+      (mode === 'repeat_queue' && activeItem.tracks.length <= 1)
+    ) {
+      resetPlaythroughSession(activeTrack.id);
+      lastResumeSavedRef.current = 0;
+      lastPosRef.current = 0;
+      setCurrentTime(0);
+
+      if (isNativeAudioRef.current) {
+        setIsPlaying(true);
+        void NativeAudioPlayer.seekTo({ positionSeconds: 0 })
+          .then(() => NativeAudioPlayer.resume())
+          .then(() => recordRecentOnceForSession(activeTrack.id, activeItem.id))
+          .catch(() => setIsPlaying(false));
+      } else {
+        const el = videoRef.current ?? audioRef.current;
+        if (el) {
+          el.currentTime = 0;
+          void el.play().catch(() => setIsPlaying(false));
+        }
+      }
+      return;
+    }
+
+    if (mode === 'play_next') {
+      setIsPlaying(false);
+      if (nextTrackRef.current) {
+        onSelectTrackRef.current(nextTrackRef.current, activeItem);
+      }
+      return;
+    }
+
+    if (mode === 'repeat_queue') {
+      setIsPlaying(false);
+      const followingTrack = nextTrackRef.current ?? activeItem.tracks[0];
+      if (followingTrack) {
+        onSelectTrackRef.current(followingTrack, activeItem);
+      }
+      return;
+    }
+
+    // mode === 'off'
+    setIsPlaying(false);
+  }, [recordRecentOnceForSession, resetPlaythroughSession]);
+
+  // Subscribe to NativeAudioPlayer events while native audio is active
   useEffect(() => {
-    if (!playback || !track || !item) {
+    if (!isNativePlatform) return undefined;
+
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const setup = async () => {
+      const h1 = await NativeAudioPlayer.addListener('stateChange', (event) => {
+        if (!isNativeAudioRef.current) return;
+
+        if (event.trackId === null && !event.isPlaying) {
+          if (!isSwitchingNativeRef.current && playbackRef.current) {
+            const activeTrack = trackRef.current;
+            const activeItem = itemRef.current;
+            if (activeTrack && activeItem && lastPosRef.current > 0) {
+              onSaveResumeRef.current(
+                activeTrack.id,
+                activeItem.id,
+                lastPosRef.current,
+                lastDurRef.current || activeTrack.durationSeconds || 0,
+              );
+            }
+            nativeReadyRef.current = false;
+            setIsPlaying(false);
+            setIsLoading(false);
+            onCloseRef.current();
+          }
+          return;
+        }
+
+        if (event.trackId !== trackRef.current?.id) return;
+        setIsPlaying(event.isPlaying);
+        setNativePauseReason(event.pauseReason ?? null);
+        if (event.isPlaying) {
+          nativeReadyRef.current = true;
+          setIsLoading(false);
+          setErrorMsg(null);
+          if (trackRef.current && itemRef.current) {
+            recordRecentOnceForSession(trackRef.current.id, itemRef.current.id);
+          }
+        }
+      });
+
+      const h2 = await NativeAudioPlayer.addListener('timeUpdate', (event) => {
+        if (!isNativeAudioRef.current || event.trackId !== trackRef.current?.id) return;
+        const pos = Math.max(0, event.positionSeconds);
+        const dur = event.durationSeconds > 0 ? event.durationSeconds : lastDurRef.current;
+        lastPosRef.current = pos;
+        if (dur > 0) {
+          lastDurRef.current = dur;
+          setDuration(dur);
+        }
+        setCurrentTime(pos);
+        handleProgressTick(pos, dur);
+      });
+
+      const h3 = await NativeAudioPlayer.addListener('ended', (event) => {
+        if (!isNativeAudioRef.current || event.trackId !== trackRef.current?.id) return;
+        handleTrackEnded();
+      });
+
+      const h4 = await NativeAudioPlayer.addListener('error', (event) => {
+        if (!isNativeAudioRef.current) return;
+        if (event.trackId && event.trackId !== trackRef.current?.id) return;
+        setIsPlaying(false);
+        setIsLoading(false);
+        setErrorMsg(event.message || 'Unable to stream audio. Try downloading offline.');
+      });
+
+      const h5 = await NativeAudioPlayer.addListener('sleepTimerEnded', () => {
+        if (!isNativeAudioRef.current) return;
+        setIsPlaying(false);
+        setNativePauseReason('timer');
+        onClearSleepTimerRef.current();
+      });
+
+      const h6 = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive || !isNativeAudioRef.current || !trackRef.current) return;
+        void NativeAudioPlayer.getState()
+          .then((state) => {
+            if (!isNativeAudioRef.current) return;
+            if (state.trackId === null && !state.isPlaying && playbackRef.current) {
+              nativeReadyRef.current = false;
+              setIsPlaying(false);
+              onCloseRef.current();
+              return;
+            }
+            if (state.trackId === trackRef.current?.id) {
+              setIsPlaying(state.isPlaying);
+              setNativePauseReason(state.pauseReason ?? null);
+              lastPosRef.current = Math.max(0, state.positionSeconds);
+              if (state.durationSeconds > 0) {
+                lastDurRef.current = state.durationSeconds;
+                setDuration(state.durationSeconds);
+              }
+              setCurrentTime(Math.max(0, state.positionSeconds));
+              if (state.durationSeconds > 0) {
+                handleProgressTick(state.positionSeconds, state.durationSeconds);
+              }
+            }
+          })
+          .catch(() => {});
+      });
+
+      if (disposed) {
+        [h1, h2, h3, h4, h5, h6].forEach((h) => void h.remove());
+        return;
+      }
+      handles.push(h1, h2, h3, h4, h5, h6);
+    };
+
+    void setup();
+
+    return () => {
+      disposed = true;
+      handles.forEach((h) => void h.remove());
+    };
+  }, [
+    isNativePlatform,
+    handleProgressTick,
+    handleTrackEnded,
+    recordRecentOnceForSession,
+  ]);
+
+  // Resolve and start playback whenever active track/session changes
+  const playbackSignature =
+    playback && track && item
+      ? `${item.id}:${track.id}:${playback.localObjectUrl ?? ''}:${
+          playback.startPositionSeconds ?? ''
+        }:${playback.playSessionNonce ?? 0}:${retryCounter}`
+      : null;
+
+  useEffect(() => {
+    if (!playback || !track || !item || !playbackSignature) {
+      loadedSignatureRef.current = null;
+      nativeReadyRef.current = false;
       setMediaUrl(null);
       setIsPlaying(false);
+      setNativePauseReason(null);
+      setErrorMsg(null);
       clearMediaSession();
       return;
     }
 
+    // Avoid re-starting an already-loaded track if only unrelated props changed
+    if (loadedSignatureRef.current === playbackSignature) {
+      return;
+    }
+    loadedSignatureRef.current = playbackSignature;
+
     let cancelled = false;
-    autoCompletedRef.current = null;
+    resetPlaythroughSession(track.id);
     lastResumeSavedRef.current = 0;
+    lastPosRef.current = 0;
+    lastDurRef.current = track.durationSeconds ?? 0;
     setErrorMsg(null);
+    setDownloadErrorMsg(null);
+    setNativePauseReason(null);
+    setBookmarkLabelInput('');
+    setEditingBookmarkId(null);
     setCurrentTime(0);
     setDuration(track.durationSeconds ?? 0);
+
+    const savedResume = resumeSecondsRef.current;
+    const knownDuration = track.durationSeconds ?? 0;
+    const computedStartPos =
+      playback.startPositionSeconds !== undefined
+        ? Math.max(0, playback.startPositionSeconds)
+        : savedResume > 5 && (knownDuration <= 0 || savedResume < knownDuration * 0.9)
+          ? savedResume
+          : 0;
+    initialResumeRef.current = computedStartPos;
 
     if (revokeRef.current) {
       revokeRef.current();
       revokeRef.current = undefined;
+    }
+
+    // Native Android audio path (Media3 foreground service)
+    if (isNativeAudio) {
+      // Ensure WebView elements are paused before native playback
+      audioRef.current?.pause();
+      videoRef.current?.pause();
+      setMediaUrl(null);
+      setIsLoading(true);
+      nativeReadyRef.current = false;
+      isSwitchingNativeRef.current = true;
+
+      void resolveNativePlaybackSource(track, driveAccessToken)
+        .then(async (resolved) => {
+          if (cancelled) return;
+          setSourceType(resolved.source);
+          await NativeAudioPlayer.playTrack({
+            url: resolved.url,
+            headers: resolved.headers,
+            title: getTrackDisplayTitle(track),
+            artist: item.title,
+            album: `Mediation Space • ${item.category}`,
+            trackId: track.id,
+            startPositionSeconds: computedStartPos,
+          });
+          if (cancelled) return;
+          nativeReadyRef.current = true;
+          isSwitchingNativeRef.current = false;
+          setIsLoading(false);
+          setCurrentTime(computedStartPos);
+          lastPosRef.current = computedStartPos;
+          recordRecentOnceForSession(track.id, item.id);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          isSwitchingNativeRef.current = false;
+          nativeReadyRef.current = false;
+          setIsLoading(false);
+          setIsPlaying(false);
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Unable to load native audio stream.',
+          );
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // WebView path (Web, localObjectUrl, or video/animations)
+    if (isNativePlatform) {
+      // Pause active native audio before starting WebView video or local file playback
+      void NativeAudioPlayer.pause().catch(() => {});
+      nativeReadyRef.current = false;
     }
 
     if (playback.localObjectUrl) {
@@ -206,32 +722,113 @@ export function AudioPlayer({
         revokeRef.current = undefined;
       }
     };
-  }, [playback, track, item, driveAccessToken]);
+  }, [
+    playback,
+    track,
+    item,
+    playbackSignature,
+    isNativeAudio,
+    isNativePlatform,
+    driveAccessToken,
+    resetPlaythroughSession,
+    recordRecentOnceForSession,
+  ]);
 
-  // Auto-play when mediaUrl is ready
+  // Auto-play WebView <audio> / <video> when mediaUrl is ready
   useEffect(() => {
+    if (isNativeAudio) return;
     const el = getActiveMediaElement();
-    if (!el || !mediaUrl || !track) return;
+    if (!el || !mediaUrl || !track || !item) return;
 
     const handleLoadedMetadata = () => {
       const dur = Number.isFinite(el.duration) ? el.duration : 0;
       setDuration(dur);
-      if (resumeSeconds > 5 && dur > 0 && resumeSeconds < dur * 0.9) {
-        el.currentTime = resumeSeconds;
-        setCurrentTime(resumeSeconds);
+      lastDurRef.current = dur;
+
+      const targetStart = initialResumeRef.current;
+      if (targetStart > 0 && (dur <= 0 || targetStart < dur * 0.9 || playback?.startPositionSeconds !== undefined)) {
+        const clamped = dur > 0 ? Math.min(targetStart, Math.max(0, dur - 0.5)) : targetStart;
+        el.currentTime = clamped;
+        setCurrentTime(clamped);
+        lastPosRef.current = clamped;
       }
-      void el.play().catch(() => {
-        setIsPlaying(false);
-      });
+      el.volume = 1;
+      void el
+        .play()
+        .then(() => {
+          recordRecentOnceForSession(track.id, item.id);
+        })
+        .catch(() => {
+          setIsPlaying(false);
+        });
     };
 
     el.addEventListener('loadedmetadata', handleLoadedMetadata);
     return () => {
       el.removeEventListener('loadedmetadata', handleLoadedMetadata);
     };
-  }, [mediaUrl, track, getActiveMediaElement, resumeSeconds]);
+  }, [
+    isNativeAudio,
+    mediaUrl,
+    track,
+    item,
+    playback?.startPositionSeconds,
+    getActiveMediaElement,
+    recordRecentOnceForSession,
+  ]);
+
+  const seekToPosition = useCallback(
+    (targetSeconds: number, resumeIfPaused: boolean = false) => {
+      const maxDur = duration || track?.durationSeconds || 0;
+      const clamped =
+        maxDur > 0
+          ? Math.max(0, Math.min(maxDur, targetSeconds))
+          : Math.max(0, targetSeconds);
+      setCurrentTime(clamped);
+      lastPosRef.current = clamped;
+
+      if (isNativeAudio) {
+        void NativeAudioPlayer.seekTo({ positionSeconds: clamped })
+          .then(() => {
+            if (resumeIfPaused) {
+              return NativeAudioPlayer.resume();
+            }
+            return undefined;
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const el = getActiveMediaElement();
+      if (!el) return;
+      el.currentTime = clamped;
+      if (resumeIfPaused && el.paused) {
+        void el.play().catch(() => setIsPlaying(false));
+      }
+    },
+    [duration, track?.durationSeconds, isNativeAudio, getActiveMediaElement],
+  );
+
+  const retryPlayback = useCallback(() => {
+    setErrorMsg(null);
+    loadedSignatureRef.current = null;
+    setRetryCounter((c) => c + 1);
+  }, []);
 
   const togglePlayPause = useCallback(() => {
+    if (isNativeAudio) {
+      if (isPlaying) {
+        void NativeAudioPlayer.pause().catch(() => {});
+      } else if (errorMsg || !nativeReadyRef.current) {
+        retryPlayback();
+      } else {
+        void NativeAudioPlayer.resume().catch(() => {
+          retryPlayback();
+        });
+      }
+      return;
+    }
+
     const el = getActiveMediaElement();
     if (!el) return;
     if (el.paused) {
@@ -239,23 +836,46 @@ export function AudioPlayer({
     } else {
       el.pause();
     }
-  }, [getActiveMediaElement]);
+  }, [isNativeAudio, isPlaying, errorMsg, retryPlayback, getActiveMediaElement]);
 
   const seekBy = useCallback(
     (deltaSeconds: number) => {
-      const el = getActiveMediaElement();
-      if (!el) return;
-      const maxDur = Number.isFinite(el.duration) ? el.duration : duration;
-      const next = Math.max(0, Math.min(maxDur || 0, el.currentTime + deltaSeconds));
-      el.currentTime = next;
-      setCurrentTime(next);
+      const basePos = isNativeAudio
+        ? lastPosRef.current
+        : getActiveMediaElement()?.currentTime ?? currentTime;
+      seekToPosition(basePos + deltaSeconds, false);
     },
-    [getActiveMediaElement, duration],
+    [isNativeAudio, getActiveMediaElement, currentTime, seekToPosition],
   );
 
-  // Sync MediaSession controls for lock screen
+  const handleClosePlayer = useCallback(() => {
+    if (track && item && lastPosRef.current > 0) {
+      onSaveResume(
+        track.id,
+        item.id,
+        lastPosRef.current,
+        lastDurRef.current || track.durationSeconds || 0,
+      );
+    }
+
+    if (isNativeAudio) {
+      isSwitchingNativeRef.current = true;
+      void NativeAudioPlayer.stop()
+        .catch(() => {})
+        .finally(() => {
+          isSwitchingNativeRef.current = false;
+        });
+    } else {
+      getActiveMediaElement()?.pause();
+    }
+
+    setIsPlaying(false);
+    onClose();
+  }, [track, item, isNativeAudio, getActiveMediaElement, onSaveResume, onClose]);
+
+  // Sync Web MediaSession controls on Web (skip on Native audio since MediationMediaService owns MediaSession)
   useEffect(() => {
-    if (!track || !item || isVideo) return;
+    if (isNativeAudio || !track || !item || isVideo) return;
 
     updateMediaSession(
       {
@@ -274,14 +894,12 @@ export function AudioPlayer({
         onSeekForward: (details) => seekBy(details.seekOffset ?? 15),
         onPreviousTrack: prevTrack ? () => onSelectTrack(prevTrack, item) : undefined,
         onNextTrack: nextTrack ? () => onSelectTrack(nextTrack, item) : undefined,
-        onStop: () => {
-          audioRef.current?.pause();
-          onClose();
-        },
+        onStop: handleClosePlayer,
       },
       isPlaying ? 'playing' : 'paused',
     );
   }, [
+    isNativeAudio,
     track,
     item,
     isVideo,
@@ -290,76 +908,84 @@ export function AudioPlayer({
     nextTrack,
     seekBy,
     onSelectTrack,
-    onClose,
+    handleClosePlayer,
   ]);
 
-  // Sleep timer countdown
+  // Track initial timer length for proportional Web fade-out when timer < 10s
   useEffect(() => {
-    if (!sleepTimerMinutes || sleepTimerMinutes <= 0 || !isPlaying) return;
-    const timeoutId = window.setTimeout(() => {
+    if (sleepTimerStopAtMs === null) {
+      webSleepFadeTotalMsRef.current = 10_000;
       const el = getActiveMediaElement();
-      el?.pause();
-      setIsPlaying(false);
-      onClearSleepTimer();
-    }, sleepTimerMinutes * 60 * 1000);
-    return () => window.clearTimeout(timeoutId);
-  }, [sleepTimerMinutes, isPlaying, getActiveMediaElement, onClearSleepTimer]);
+      if (el) el.volume = 1;
+      return;
+    }
+    const remainingAtSet = Math.max(1000, sleepTimerStopAtMs - Date.now());
+    webSleepFadeTotalMsRef.current = Math.min(10_000, remainingAtSet);
+  }, [sleepTimerStopAtMs, getActiveMediaElement]);
+
+  // Web sleep timer: fixed stopAtMs + smooth 10s volume fade-out + pause & restore volume
+  useEffect(() => {
+    if (isNativeAudio || sleepTimerStopAtMs === null) return undefined;
+
+    const tick = () => {
+      const remainingMs = sleepTimerStopAtMs - Date.now();
+      const el = getActiveMediaElement();
+
+      if (remainingMs <= 0) {
+        if (el) {
+          el.pause();
+          el.volume = 1;
+        }
+        setIsPlaying(false);
+        onClearSleepTimer();
+        return;
+      }
+
+      if (el) {
+        const fadeWindowMs = webSleepFadeTotalMsRef.current;
+        if (remainingMs <= fadeWindowMs) {
+          el.volume = Math.max(0, Math.min(1, remainingMs / fadeWindowMs));
+        } else {
+          el.volume = 1;
+        }
+      }
+    };
+
+    tick();
+    const intervalId = window.setInterval(tick, 100);
+    return () => {
+      window.clearInterval(intervalId);
+      const el = getActiveMediaElement();
+      if (el) el.volume = 1;
+    };
+  }, [isNativeAudio, sleepTimerStopAtMs, getActiveMediaElement, onClearSleepTimer]);
+
+  const sortedBookmarks = useMemo(
+    () =>
+      [...vethathiriBookmarks].sort((a, b) => a.positionSeconds - b.positionSeconds),
+    [vethathiriBookmarks],
+  );
 
   if (!playback || !track || !item) {
     return null;
   }
 
-  const handleTimeUpdate = (el: HTMLMediaElement) => {
+  const handleWebTimeUpdate = (el: HTMLMediaElement) => {
     const pos = el.currentTime;
     const dur = Number.isFinite(el.duration) ? el.duration : duration;
+    lastPosRef.current = pos;
     setCurrentTime(pos);
     if (dur > 0 && dur !== duration) {
+      lastDurRef.current = dur;
       setDuration(dur);
     }
-
-    // Save resume position every 10 seconds
-    if (dur > 0 && Math.abs(pos - lastResumeSavedRef.current) >= 10) {
-      lastResumeSavedRef.current = pos;
-      onSaveResume(track.id, item.id, pos, dur);
-    }
-
-    // Auto-mark complete at >= 90%
-    if (
-      dur > 0 &&
-      pos / dur >= 0.9 &&
-      autoCompletedRef.current !== track.id &&
-      !isCompleted
-    ) {
-      autoCompletedRef.current = track.id;
-      onMarkComplete(track.id, item.id, dur);
-    }
-  };
-
-  const handleEnded = () => {
-    if (repeatOne) {
-      const dur = duration || track.durationSeconds || 60;
-      if (autoCompletedRef.current !== track.id && !isCompleted) {
-        autoCompletedRef.current = track.id;
-        onMarkComplete(track.id, item.id, dur);
-      }
-      return;
-    }
-    setIsPlaying(false);
-    const dur = duration || track.durationSeconds || 60;
-    if (autoCompletedRef.current !== track.id && !isCompleted) {
-      autoCompletedRef.current = track.id;
-      onMarkComplete(track.id, item.id, dur);
-    }
-    const followingTrack = nextTrack ?? (isLooping ? item.tracks[0] : undefined);
-    if (autoPlayNext && followingTrack) {
-      onSelectTrack(followingTrack, item);
-    }
+    handleProgressTick(pos, dur);
   };
 
   const handleDownloadToggle = async () => {
-    if (isDownloading || playback.localObjectUrl) return;
+    if (isOfflineSaving || playback.localObjectUrl) return;
     setIsDownloading(true);
-    setErrorMsg(null);
+    setDownloadErrorMsg(null);
     try {
       if (isDownloaded) {
         await onRemoveTrackOffline(track.id);
@@ -367,7 +993,7 @@ export function AudioPlayer({
         await onDownloadTrack(track);
       }
     } catch (err: unknown) {
-      setErrorMsg(
+      setDownloadErrorMsg(
         err instanceof Error
           ? err.message
           : 'Offline download failed. Check your connection and try again.',
@@ -377,23 +1003,97 @@ export function AudioPlayer({
     }
   };
 
-  const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const handleStartFromBeginning = () => {
+    if (!isVethathiri) return;
+    resetPlaythroughSession(track.id);
+    lastResumeSavedRef.current = 0;
+    onSaveResume(
+      track.id,
+      item.id,
+      0,
+      duration || track.durationSeconds || 0,
+    );
+    seekToPosition(0, true);
+    recordRecentOnceForSession(track.id, item.id);
+  };
+
+  const handleAddBookmark = () => {
+    if (!isVethathiri || !onAddBookmark) return;
+    const pos = Math.max(0, Math.floor(lastPosRef.current || currentTime));
+    const trimmed = bookmarkLabelInput.trim();
+    onAddBookmark(track.id, item.id, pos, trimmed || undefined);
+    setBookmarkLabelInput('');
+  };
+
+  const handleSaveBookmarkEdit = (bookmarkId: string) => {
+    if (!isVethathiri || !onUpdateBookmark) return;
+    const trimmed = editingBookmarkLabel.trim();
+    if (trimmed) {
+      onUpdateBookmark(track.id, bookmarkId, trimmed);
+    }
+    setEditingBookmarkId(null);
+    setEditingBookmarkLabel('');
+  };
+
+  const handleSignInAndRetry = async () => {
+    if (!onSignIn || isSigningIn) return;
+    setIsSigningIn(true);
+    try {
+      await onSignIn();
+      retryPlayback();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const progressPercent =
+    duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const activeModeMeta =
+    PLAYBACK_MODE_OPTIONS.find((opt) => opt.mode === playbackMode) ??
+    PLAYBACK_MODE_OPTIONS[0];
+  const hasSleepTimer =
+    sleepTimerStopAtMs !== null && sleepTimerRemainingSeconds !== null;
+  const stopClockLabel =
+    sleepTimerStopAtMs !== null ? formatStopClockTime(sleepTimerStopAtMs) : '';
+
+  const showSignInRecovery = Boolean(
+    onSignIn &&
+      errorMsg &&
+      (isDemoAuth || !driveAccessToken || looksLikeAuthOrDriveError(errorMsg)),
+  );
+
+  const pauseReasonLabel =
+    !isPlaying && nativePauseReason === 'focus'
+      ? 'Paused for audio focus / call'
+      : !isPlaying && nativePauseReason === 'noisy'
+        ? 'Paused on audio output disconnect'
+        : !isPlaying && nativePauseReason === 'timer'
+          ? 'Sleep timer ended'
+          : null;
 
   return (
     <>
-      {/* Hidden Audio Element for MP3/Audio */}
-      {!isVideo && (
+      {/* WebView <audio> element when not using NativeAudioPlayer */}
+      {!isVideo && !isNativeAudio && (
         <audio
           ref={audioRef}
           src={mediaUrl ?? undefined}
-          loop={repeatOne}
-          onPlay={() => setIsPlaying(true)}
+          onPlay={() => {
+            setIsPlaying(true);
+            setErrorMsg(null);
+            recordRecentOnceForSession(track.id, item.id);
+          }}
           onPause={() => setIsPlaying(false)}
-          onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
-          onEnded={handleEnded}
-          onError={() =>
-            setErrorMsg('Stream unavailable. Try signing in with Google or downloading offline.')
-          }
+          onTimeUpdate={(e) => handleWebTimeUpdate(e.currentTarget)}
+          onEnded={handleTrackEnded}
+          onError={() => {
+            setIsPlaying(false);
+            setErrorMsg(
+              'Stream unavailable. Try signing in with Google or playing an offline copy.',
+            );
+          }}
         />
       )}
 
@@ -417,11 +1117,12 @@ export function AudioPlayer({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
             <button
               type="button"
               onClick={() => setIsExpanded(true)}
-              className="flex items-center gap-3 flex-1 min-w-0 text-left"
+              aria-label="Expand player"
+              className="flex items-center gap-3 flex-1 min-w-0 min-h-[44px] text-left"
             >
               <div
                 className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white font-semibold text-xs shadow-sm"
@@ -429,7 +1130,7 @@ export function AudioPlayer({
                   background: `linear-gradient(135deg, ${item.colorPalette.primary}, ${item.colorPalette.secondary})`,
                 }}
               >
-                <ChevronUp className="w-5 h-5" />
+                <ChevronUp className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold truncate">
@@ -439,35 +1140,41 @@ export function AudioPlayer({
                 <p
                   className={`text-xs truncate ${
                     errorMsg
-                      ? 'text-rose-500'
+                      ? 'text-rose-500 dark:text-rose-400'
                       : playerNightMode
-                        ? 'text-slate-400'
-                        : 'text-stone-500 dark:text-slate-400'
+                        ? 'text-slate-300'
+                        : 'text-stone-600 dark:text-slate-300'
                   }`}
                 >
                   {errorMsg
                     ? errorMsg
-                    : `${item.title} • ${formatTime(currentTime)} / ${formatTime(duration)}`}
+                    : `${item.title} • ${formatTime(currentTime)} / ${formatTime(duration)}${
+                        hasSleepTimer && sleepTimerRemainingSeconds !== null
+                          ? ` • Timer ${formatCountdown(sleepTimerRemainingSeconds)}`
+                          : ''
+                      }`}
                 </p>
               </div>
             </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={onToggleLoop}
-                aria-label={isLooping ? 'Disable repeat loop' : 'Enable repeat loop'}
-                aria-pressed={isLooping}
-                title={isLooping ? (repeatOne ? 'Repeat this track' : 'Repeat this collection') : 'Enable repeat'}
-                className={`p-2 rounded-xl transition-colors ${
-                  isLooping
-                    ? 'bg-violet-500/20 text-violet-500 dark:text-violet-300'
+                onClick={() => onChangePlaybackMode(getNextPlaybackMode(playbackMode))}
+                aria-label={`Playback mode: ${activeModeMeta.label}. Tap to switch.`}
+                aria-pressed={playbackMode !== 'off'}
+                title={`Playback mode: ${activeModeMeta.label}`}
+                className={`min-w-[44px] min-h-[44px] px-2 rounded-xl flex items-center justify-center gap-1 text-xs font-semibold transition-colors ${
+                  playbackMode !== 'off'
+                    ? playerNightMode
+                      ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                      : 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30'
                     : playerNightMode
-                      ? 'text-slate-400 hover:bg-slate-800'
-                      : 'text-stone-500 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800'
+                      ? 'text-slate-300 hover:bg-slate-800'
+                      : 'text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <Repeat className="w-4 h-4" />
+                <PlaybackModeIcon mode={playbackMode} className="w-4 h-4" />
               </button>
 
               <button
@@ -475,34 +1182,31 @@ export function AudioPlayer({
                 onClick={togglePlayPause}
                 disabled={isLoading}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-sm transition-transform active:scale-95"
+                className="w-11 h-11 rounded-xl flex items-center justify-center text-white shadow-sm"
                 style={{
                   backgroundColor: playerNightMode ? '#6366F1' : item.colorPalette.primary,
                 }}
               >
                 {isLoading ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
                 ) : isPlaying ? (
-                  <Pause className="w-5 h-5 fill-current" />
+                  <Pause className="w-5 h-5 fill-current" aria-hidden="true" />
                 ) : (
-                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                  <Play className="w-5 h-5 fill-current ml-0.5" aria-hidden="true" />
                 )}
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  getActiveMediaElement()?.pause();
-                  onClose();
-                }}
+                onClick={handleClosePlayer}
                 aria-label="Close player"
-                className={`p-2 rounded-xl ${
+                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl ${
                   playerNightMode
-                    ? 'text-slate-400 hover:bg-slate-800'
-                    : 'text-stone-500 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800'
+                    ? 'text-slate-300 hover:bg-slate-800'
+                    : 'text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -512,60 +1216,88 @@ export function AudioPlayer({
       {/* Expanded Full-Screen Player */}
       {isExpanded && (
         <div
-          className={`fixed inset-0 z-50 flex flex-col justify-between h-dvh overflow-hidden px-5 sm:px-8 transition-colors duration-300 ${
+          className={`fixed inset-0 z-50 flex flex-col justify-between h-dvh overflow-hidden px-4 sm:px-8 transition-colors duration-300 ${
             playerNightMode
               ? 'bg-[#0F172A] text-slate-100'
               : 'bg-brand-sand dark:bg-brand-dusk text-brand-slate dark:text-slate-100'
           }`}
           style={{
-            paddingTop: 'calc(1.25rem + env(safe-area-inset-top, 0px))',
-            paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+            paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px))',
+            paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
           }}
         >
           {/* Top Bar */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsExpanded(false)}
               aria-label="Minimize player"
-              className={`p-2.5 rounded-2xl ${
+              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-2xl ${
                 playerNightMode
-                  ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white/80 dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 shadow-sm'
+                  ? 'bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                  : 'bg-white/85 dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 shadow-sm'
               }`}
             >
-              <ChevronDown className="w-5 h-5" />
+              <ChevronDown className="w-5 h-5" aria-hidden="true" />
             </button>
 
-            <div className="text-center px-3 min-w-0">
+            <div className="text-center px-2 min-w-0 flex-1">
               <p
-                className={`text-xs uppercase tracking-wider font-semibold ${
+                className={`text-xs uppercase tracking-wider font-semibold truncate ${
                   playerNightMode ? 'text-indigo-300' : 'text-brand-orange'
                 }`}
               >
                 {item.category}
               </p>
-              <p className="text-sm font-medium truncate opacity-80">{item.title}</p>
+              <p className="text-sm font-medium truncate opacity-85">{item.title}</p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setPlayerNightMode((prev) => !prev)}
-              aria-label="Toggle Sleep Night Mode"
-              title="Toggle Sleep Night Mode"
-              className={`p-2.5 rounded-2xl ${
-                playerNightMode
-                  ? 'bg-indigo-500/20 text-indigo-300'
-                  : 'bg-white/80 dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 shadow-sm'
-              }`}
-            >
-              {playerNightMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onToggleFavourite && !playback.localObjectUrl && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFavourite(track.id)}
+                  aria-label={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
+                  aria-pressed={isFavourite}
+                  className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-2xl ${
+                    isFavourite
+                      ? 'bg-rose-500/15 text-rose-500'
+                      : playerNightMode
+                        ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                        : 'bg-white/85 dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 shadow-sm'
+                  }`}
+                >
+                  <Heart
+                    className={`w-5 h-5 ${isFavourite ? 'fill-current' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPlayerNightMode((prev) => !prev)}
+                aria-label={playerNightMode ? 'Switch to standard theme' : 'Enable Sleep Night Mode'}
+                aria-pressed={playerNightMode}
+                title="Toggle Sleep Night Mode"
+                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-2xl ${
+                  playerNightMode
+                    ? 'bg-indigo-500/20 text-indigo-300'
+                    : 'bg-white/85 dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 shadow-sm'
+                }`}
+              >
+                {playerNightMode ? (
+                  <Sun className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-5 h-5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Centerpiece: Video or Breathing Orb (scrolls cleanly on short viewports without overlapping controls) */}
-          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-3">
-            <div className="min-h-full flex flex-col items-center justify-center py-2">
+          {/* Centerpiece: Scrollable cleanly without overlapping headers or controls */}
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-2">
+            <div className="my-auto flex flex-col items-center py-2 w-full max-w-lg mx-auto">
               {isVideo ? (
                 <div className="w-full max-w-2xl rounded-3xl overflow-hidden bg-black shadow-xl">
                   <video
@@ -573,16 +1305,19 @@ export function AudioPlayer({
                     src={mediaUrl ?? undefined}
                     controls
                     playsInline
-                    loop={repeatOne}
-                    className="w-full max-h-[38dvh] object-contain"
-                    onPlay={() => setIsPlaying(true)}
+                    className="w-full max-h-[36dvh] object-contain"
+                    onPlay={() => {
+                      setIsPlaying(true);
+                      setErrorMsg(null);
+                      recordRecentOnceForSession(track.id, item.id);
+                    }}
                     onPause={() => setIsPlaying(false)}
-                    onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
-                    onEnded={handleEnded}
+                    onTimeUpdate={(e) => handleWebTimeUpdate(e.currentTarget)}
+                    onEnded={handleTrackEnded}
                     onError={() => {
                       setIsPlaying(false);
                       setErrorMsg(
-                        'Playback failed. Try saving offline or check your connection.',
+                        'Video playback failed. Try saving offline or check your connection.',
                       );
                     }}
                   />
@@ -598,103 +1333,417 @@ export function AudioPlayer({
                 />
               )}
 
-            <div className="mt-5 text-center max-w-md px-4">
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-                {getTrackDisplayTitle(track)}
-              </h2>
-              {track.tamilTitle && (
-                <p
-                  className={`mt-1 text-sm font-medium ${
-                    playerNightMode ? 'text-amber-300/90' : 'text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {track.tamilTitle}
-                </p>
-              )}
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs">
-                <span
-                  className={`px-2.5 py-0.5 rounded-full font-medium ${
-                    sourceType === 'offline'
-                      ? 'bg-emerald-500/15 text-emerald-500'
-                      : playerNightMode
-                        ? 'bg-slate-800 text-slate-300'
-                        : 'bg-stone-200/70 dark:bg-slate-800 text-stone-600 dark:text-slate-300'
-                  }`}
-                >
-                  {sourceType === 'offline'
-                    ? 'Playing Offline'
-                    : sourceType === 'local'
-                      ? 'Local Audio'
-                      : sourceType === 'oauth'
-                        ? 'Google Drive'
-                        : 'Streaming'}
-                </span>
-                {isLooping ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 font-medium">
-                    <Repeat className="w-3.5 h-3.5" />
-                    {repeatOne ? 'Repeat one' : 'Repeat all'}
+              <div className="mt-4 text-center w-full px-2">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
+                  {getTrackDisplayTitle(track)}
+                </h2>
+                {track.tamilTitle && (
+                  <p
+                    className={`mt-1 text-sm font-medium ${
+                      playerNightMode
+                        ? 'text-amber-300'
+                        : 'text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {track.tamilTitle}
+                  </p>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-xs">
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-medium ${
+                      sourceType === 'offline'
+                        ? playerNightMode
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : playerNightMode
+                          ? 'bg-slate-800 text-slate-200 border border-slate-700'
+                          : 'bg-stone-200/80 dark:bg-slate-800 text-stone-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {sourceType === 'offline'
+                      ? 'Playing Offline'
+                      : sourceType === 'local'
+                        ? 'Local Audio'
+                        : sourceType === 'oauth'
+                          ? 'Google Drive'
+                          : 'Streaming'}
                   </span>
-                ) : null}
-                {sleepTimerMinutes ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 font-medium">
-                    <Timer className="w-3.5 h-3.5" />
-                    {sleepTimerMinutes}m timer
-                  </span>
-                ) : null}
+
+                  {isCompletedBefore && !completedThisPlaythrough && (
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-medium ${
+                        playerNightMode
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      Completed previously
+                    </span>
+                  )}
+
+                  {playbackMode !== 'off' && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium ${
+                        playerNightMode
+                          ? 'bg-indigo-500/20 text-indigo-200'
+                          : 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                      }`}
+                    >
+                      <PlaybackModeIcon mode={playbackMode} className="w-3.5 h-3.5" />
+                      {activeModeMeta.label}
+                    </span>
+                  )}
+
+                  {hasSleepTimer && sleepTimerRemainingSeconds !== null && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ${
+                        playerNightMode
+                          ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/30'
+                          : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-500/25'
+                      }`}
+                    >
+                      <Timer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {stopClockLabel ? `Stops at ${stopClockLabel} • ` : ''}
+                        {formatCountdown(sleepTimerRemainingSeconds)}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {pauseReasonLabel && (
+                  <p
+                    className={`mt-2 text-xs font-medium ${
+                      playerNightMode
+                        ? 'text-amber-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {pauseReasonLabel}
+                  </p>
+                )}
+
+                {(track.recommendedTiming || track.posture) && (
+                  <div
+                    className={`mt-3 text-left rounded-2xl p-3 text-xs space-y-1.5 border ${
+                      playerNightMode
+                        ? 'bg-slate-900/80 border-slate-700 text-slate-200'
+                        : 'bg-white/85 dark:bg-slate-900/70 border-stone-200 dark:border-slate-700 text-stone-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {track.recommendedTiming && (
+                      <p className="flex items-start gap-1.5">
+                        <Clock
+                          className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          <strong>Best Time:</strong> {track.recommendedTiming}
+                        </span>
+                      </p>
+                    )}
+                    {track.posture && (
+                      <p className="flex items-start gap-1.5">
+                        <UserCheck
+                          className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          <strong>Posture:</strong> {track.posture}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Playback Error Recovery Banner */}
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className={`mt-3 rounded-2xl border p-3 text-left text-xs space-y-2 ${
+                      playerNightMode
+                        ? 'border-rose-500/40 bg-rose-950/60 text-rose-200'
+                        : 'border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200'
+                    }`}
+                  >
+                    <p className="font-medium">{errorMsg}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={retryPlayback}
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl bg-rose-600 text-white font-semibold shadow-sm"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Retry</span>
+                      </button>
+
+                      {isDownloaded && (
+                        <button
+                          type="button"
+                          onClick={retryPlayback}
+                          className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl font-semibold border ${
+                            playerNightMode
+                              ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                              : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                          }`}
+                        >
+                          <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Play downloaded copy</span>
+                        </button>
+                      )}
+
+                      {showSignInRecovery && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSignInAndRetry()}
+                          disabled={isSigningIn}
+                          className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl font-semibold border ${
+                            playerNightMode
+                              ? 'border-slate-600 bg-slate-800 text-slate-100'
+                              : 'border-stone-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-stone-800 dark:text-slate-100'
+                          }`}
+                        >
+                          {isSigningIn ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>Sign in</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Download Error Banner */}
+                {effectiveDownloadError && (
+                  <div
+                    role="alert"
+                    className={`mt-2 rounded-2xl border p-2.5 text-left text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      playerNightMode
+                        ? 'border-amber-500/40 bg-amber-950/50 text-amber-200'
+                        : 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">{effectiveDownloadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadToggle()}
+                      className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-600 text-white font-semibold shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {(track.recommendedTiming || track.posture) && (
+              {/* Vethathiri-ONLY Timestamp Bookmarks */}
+              {isVethathiri && (
                 <div
-                  className={`mt-3 text-left rounded-2xl p-3 text-xs space-y-1.5 border ${
+                  className={`mt-4 w-full rounded-2xl border p-3.5 text-left space-y-3 ${
                     playerNightMode
-                      ? 'bg-slate-900/75 border-slate-800 text-slate-300'
-                      : 'bg-white/75 dark:bg-slate-900/60 border-stone-200/80 dark:border-slate-800 text-stone-700 dark:text-slate-300'
+                      ? 'bg-slate-900/80 border-slate-700 text-slate-100'
+                      : 'bg-white/85 dark:bg-slate-900/70 border-stone-200 dark:border-slate-700 text-brand-slate dark:text-slate-100'
                   }`}
                 >
-                  {track.recommendedTiming && (
-                    <p className="flex items-start gap-1.5">
-                      <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
-                      <span>
-                        <strong>Best Time:</strong> {track.recommendedTiming}
-                      </span>
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Bookmark
+                        className="w-4 h-4 text-amber-500"
+                        aria-hidden="true"
+                      />
+                      <h3 className="text-xs font-bold uppercase tracking-wider">
+                        Timestamp Bookmarks
+                      </h3>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold ${
+                        playerNightMode
+                          ? 'text-slate-300'
+                          : 'text-stone-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {sortedBookmarks.length}
+                    </span>
+                  </div>
+
+                  {onAddBookmark && (
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={bookmarkLabelInput}
+                        onChange={(e) => setBookmarkLabelInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddBookmark();
+                          }
+                        }}
+                        placeholder="Optional label (e.g. Start of practice)"
+                        aria-label="Bookmark label"
+                        className={`flex-1 min-w-[160px] min-h-[44px] px-3 py-2 rounded-xl text-xs border outline-none ${
+                          playerNightMode
+                            ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder:text-slate-400 focus:border-indigo-400'
+                            : 'bg-stone-50 dark:bg-slate-800 border-stone-300 dark:border-slate-700 text-stone-900 dark:text-slate-100 placeholder:text-stone-400 focus:border-amber-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddBookmark}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-white shadow-sm shrink-0"
+                        style={{
+                          backgroundColor: playerNightMode
+                            ? '#6366F1'
+                            : item.colorPalette.primary,
+                        }}
+                      >
+                        <BookmarkPlus className="w-4 h-4" aria-hidden="true" />
+                        <span>Bookmark {formatTime(currentTime)}</span>
+                      </button>
+                    </div>
                   )}
-                  {track.posture && (
-                    <p className="flex items-start gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500" />
-                      <span>
-                        <strong>Posture:</strong> {track.posture}
-                      </span>
+
+                  {sortedBookmarks.length > 0 ? (
+                    <ul className="space-y-2">
+                      {sortedBookmarks.map((bm) => (
+                        <li
+                          key={bm.id}
+                          className={`rounded-xl border p-2 flex flex-wrap items-center gap-2 ${
+                            playerNightMode
+                              ? 'bg-slate-800/70 border-slate-700'
+                              : 'bg-stone-50/90 dark:bg-slate-800/70 border-stone-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {editingBookmarkId === bm.id ? (
+                            <>
+                              <input
+                                type="text"
+                                value={editingBookmarkLabel}
+                                onChange={(e) => setEditingBookmarkLabel(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveBookmarkEdit(bm.id);
+                                  }
+                                }}
+                                aria-label="Edit bookmark label"
+                                className={`flex-1 min-w-[140px] min-h-[44px] px-2.5 py-1.5 rounded-lg text-xs border outline-none ${
+                                  playerNightMode
+                                    ? 'bg-slate-900 border-slate-600 text-slate-100'
+                                    : 'bg-white dark:bg-slate-900 border-stone-300 dark:border-slate-600 text-stone-900 dark:text-slate-100'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveBookmarkEdit(bm.id)}
+                                aria-label="Save bookmark label"
+                                className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center"
+                              >
+                                <Check className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingBookmarkId(null);
+                                  setEditingBookmarkLabel('');
+                                }}
+                                aria-label="Cancel editing bookmark"
+                                className={`min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center ${
+                                  playerNightMode
+                                    ? 'bg-slate-700 text-slate-200'
+                                    : 'bg-stone-200 dark:bg-slate-700 text-stone-700 dark:text-slate-200'
+                                }`}
+                              >
+                                <X className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => seekToPosition(bm.positionSeconds, true)}
+                                className="flex-1 min-w-0 min-h-[44px] px-2 py-1 rounded-lg flex items-center gap-2 text-left hover:bg-black/5 dark:hover:bg-white/5"
+                              >
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-xs font-bold tabular-nums shrink-0 ${
+                                    playerNightMode
+                                      ? 'bg-indigo-500/25 text-indigo-200'
+                                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {formatTime(bm.positionSeconds)}
+                                </span>
+                                <span className="text-xs font-medium truncate">
+                                  {bm.label}
+                                </span>
+                              </button>
+
+                              {onUpdateBookmark && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingBookmarkId(bm.id);
+                                    setEditingBookmarkLabel(bm.label);
+                                  }}
+                                  aria-label={`Edit label for ${bm.label}`}
+                                  className={`min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center ${
+                                    playerNightMode
+                                      ? 'text-slate-300 hover:bg-slate-700'
+                                      : 'text-stone-600 dark:text-slate-300 hover:bg-stone-200/70 dark:hover:bg-slate-700'
+                                  }`}
+                                >
+                                  <Pencil className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+
+                              {onDeleteBookmark && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteBookmark(track.id, bm.id)}
+                                  aria-label={`Delete bookmark ${bm.label}`}
+                                  className={`min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center ${
+                                    playerNightMode
+                                      ? 'text-rose-300 hover:bg-rose-950/60'
+                                      : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50'
+                                  }`}
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p
+                      className={`text-xs ${
+                        playerNightMode
+                          ? 'text-slate-400'
+                          : 'text-stone-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Save timestamps for key segments to jump right back to them later.
                     </p>
                   )}
                 </div>
               )}
-
-              {errorMsg && (
-                <p className="mt-3 text-xs text-rose-500 bg-rose-500/10 px-3 py-2 rounded-xl">
-                  {errorMsg}
-                </p>
-              )}
-            </div>
             </div>
           </div>
 
           {/* Controls */}
-          <div className="w-full max-w-lg mx-auto space-y-5">
+          <div className="w-full max-w-lg mx-auto space-y-3 shrink-0">
             {/* Timeline */}
             <div>
               <input
                 type="range"
                 min={0}
                 max={duration || 100}
-                value={currentTime}
+                value={Math.min(currentTime, duration || 100)}
                 aria-label="Seek timeline"
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  const el = getActiveMediaElement();
-                  if (el) el.currentTime = val;
-                  setCurrentTime(val);
-                }}
+                onChange={(e) => seekToPosition(Number(e.target.value), false)}
                 className="w-full meditation-slider"
                 style={{
                   background: `linear-gradient(to right, ${
@@ -707,8 +1756,10 @@ export function AudioPlayer({
                 }}
               />
               <div
-                className={`flex justify-between text-xs mt-1.5 font-medium ${
-                  playerNightMode ? 'text-slate-400' : 'text-stone-500 dark:text-slate-400'
+                className={`flex justify-between text-xs mt-1.5 font-medium tabular-nums ${
+                  playerNightMode
+                    ? 'text-slate-300'
+                    : 'text-stone-600 dark:text-slate-300'
                 }`}
               >
                 <span>{formatTime(currentTime)}</span>
@@ -717,24 +1768,24 @@ export function AudioPlayer({
             </div>
 
             {/* Transport Buttons */}
-            <div className="flex items-center justify-center gap-4 sm:gap-6">
+            <div className="flex items-center justify-center gap-3 sm:gap-5">
               <button
                 type="button"
                 disabled={!prevTrack}
                 onClick={() => prevTrack && onSelectTrack(prevTrack, item)}
                 aria-label="Previous track"
-                className="p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
               >
-                <SkipBack className="w-5 h-5" />
+                <SkipBack className="w-5 h-5" aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => seekBy(-15)}
                 aria-label="Skip back 15 seconds"
-                className="p-2.5 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center"
+                className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
               >
-                <RotateCcw className="w-5 h-5" />
+                <RotateCcw className="w-5 h-5" aria-hidden="true" />
                 <span className="text-[10px] font-semibold mt-0.5">15s</span>
               </button>
 
@@ -743,17 +1794,17 @@ export function AudioPlayer({
                 onClick={togglePlayPause}
                 disabled={isLoading}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95"
+                className="w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-opacity"
                 style={{
                   backgroundColor: playerNightMode ? '#6366F1' : item.colorPalette.primary,
                 }}
               >
                 {isLoading ? (
-                  <Loader2 className="w-7 h-7 animate-spin" />
+                  <Loader2 className="w-7 h-7 animate-spin" aria-hidden="true" />
                 ) : isPlaying ? (
-                  <Pause className="w-7 h-7 fill-current" />
+                  <Pause className="w-7 h-7 fill-current" aria-hidden="true" />
                 ) : (
-                  <Play className="w-7 h-7 fill-current ml-1" />
+                  <Play className="w-7 h-7 fill-current ml-1" aria-hidden="true" />
                 )}
               </button>
 
@@ -761,9 +1812,9 @@ export function AudioPlayer({
                 type="button"
                 onClick={() => seekBy(15)}
                 aria-label="Skip forward 15 seconds"
-                className="p-2.5 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center"
+                className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
               >
-                <RotateCw className="w-5 h-5" />
+                <RotateCw className="w-5 h-5" aria-hidden="true" />
                 <span className="text-[10px] font-semibold mt-0.5">15s</span>
               </button>
 
@@ -772,90 +1823,207 @@ export function AudioPlayer({
                 disabled={!nextTrack}
                 onClick={() => nextTrack && onSelectTrack(nextTrack, item)}
                 aria-label="Next track"
-                className="p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
               >
-                <SkipForward className="w-5 h-5" />
+                <SkipForward className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Bottom Actions: Repeat/Loop, Mark Complete & Offline Download */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={onToggleLoop}
-                aria-pressed={isLooping}
-                aria-label={isLooping ? 'Disable repeat loop' : 'Enable repeat loop'}
-                className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold border transition-colors ${
-                  isLooping
-                    ? 'border-violet-500/50 bg-violet-500/20 text-violet-300'
-                    : playerNightMode
-                      ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-stone-50'
+            {/* 4-Mode Playback Selector */}
+            <div
+              role="group"
+              aria-label="Playback mode"
+              className={`grid grid-cols-4 gap-1 p-1 rounded-2xl border ${
+                playerNightMode
+                  ? 'bg-slate-900/90 border-slate-700'
+                  : 'bg-white/80 dark:bg-slate-900/70 border-stone-200 dark:border-slate-700'
+              }`}
+            >
+              {PLAYBACK_MODE_OPTIONS.map((opt) => {
+                const selected = playbackMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => onChangePlaybackMode(opt.mode)}
+                    aria-pressed={selected}
+                    aria-label={opt.label}
+                    className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${
+                      selected
+                        ? playerNightMode
+                          ? 'bg-indigo-500 text-white shadow-sm'
+                          : 'bg-brand-orange text-white shadow-sm'
+                        : playerNightMode
+                          ? 'text-slate-300 hover:bg-slate-800'
+                          : 'text-stone-700 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <PlaybackModeIcon mode={opt.mode} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Sleep Timer Quick Picker (when opened) */}
+            {showSleepPicker && onSetSleepTimer && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-1.5 p-2 rounded-2xl border ${
+                  playerNightMode
+                    ? 'bg-slate-900/90 border-slate-700'
+                    : 'bg-white/85 dark:bg-slate-900/75 border-stone-200 dark:border-slate-700'
                 }`}
               >
-                <Repeat className="w-4 h-4" />
-                <span>{isLooping ? (repeatOne ? 'Repeat one' : 'Repeat all') : 'Repeat'}</span>
-              </button>
+                {SLEEP_TIMER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      if (preset.minutes === null) {
+                        onClearSleepTimer();
+                      } else {
+                        onSetSleepTimer(preset.minutes);
+                      }
+                      setShowSleepPicker(false);
+                    }}
+                    className={`flex-1 min-w-[52px] min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      preset.minutes === null && !hasSleepTimer
+                        ? playerNightMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-stone-200 dark:bg-slate-700 text-stone-900 dark:text-white'
+                        : playerNightMode
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200 hover:bg-stone-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Bottom Actions: Vethathiri Start from beginning, Sleep Timer, Mark Complete, Offline Download */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {isVethathiri && (
+                <button
+                  type="button"
+                  onClick={handleStartFromBeginning}
+                  className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                    playerNightMode
+                      ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                  <span>Start from beginning</span>
+                </button>
+              )}
+
+              {(onSetSleepTimer || hasSleepTimer) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onSetSleepTimer) {
+                      setShowSleepPicker((prev) => !prev);
+                    } else if (hasSleepTimer) {
+                      onClearSleepTimer();
+                    }
+                  }}
+                  aria-expanded={onSetSleepTimer ? showSleepPicker : undefined}
+                  aria-label={
+                    hasSleepTimer && sleepTimerRemainingSeconds !== null
+                      ? `Sleep timer: ${formatCountdown(sleepTimerRemainingSeconds)} remaining`
+                      : 'Set sleep timer'
+                  }
+                  className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                    hasSleepTimer
+                      ? playerNightMode
+                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                      : playerNightMode
+                        ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                  }`}
+                >
+                  <Timer className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {hasSleepTimer && sleepTimerRemainingSeconds !== null
+                      ? formatCountdown(sleepTimerRemainingSeconds)
+                      : 'Sleep Timer'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
-                role="switch"
-                aria-checked={autoPlayNext}
-                aria-label="Auto-play next"
-                onClick={onToggleAutoPlayNext}
-                className="rounded-2xl border border-current/30 px-4 py-2.5 text-xs font-semibold"
-              >
-                Auto-play next · {autoPlayNext ? 'On' : 'Off'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
+                onClick={() => {
+                  const sessionId =
+                    playSessionIdRef.current || createPlaySessionId(track.id);
+                  playSessionIdRef.current = sessionId;
+                  autoCompletedSessionRef.current = sessionId;
+                  setCompletedThisPlaythrough(true);
                   onMarkComplete(
                     track.id,
                     item.id,
                     duration || track.durationSeconds || 300,
-                  )
-                }
-                disabled={isCompleted}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold border transition-colors ${
-                  isCompleted
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                    sessionId,
+                  );
+                }}
+                disabled={completedThisPlaythrough}
+                className={`flex-1 min-w-[130px] flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                  completedThisPlaythrough
+                    ? playerNightMode
+                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : playerNightMode
-                      ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-stone-50'
+                      ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
                 }`}
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{isCompleted ? 'Completed' : 'Mark Complete'}</span>
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {completedThisPlaythrough ? 'Completed Session' : 'Mark Complete'}
+                </span>
               </button>
 
               {!playback.localObjectUrl && (
                 <button
                   type="button"
                   onClick={() => void handleDownloadToggle()}
-                  disabled={isDownloading}
-                  className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold border transition-colors ${
+                  disabled={isOfflineSaving}
+                  className={`flex-1 min-w-[130px] flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
                     isDownloaded
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
-                      : playerNightMode
-                        ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-stone-50'
+                      ? playerNightMode
+                        ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                        : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : offlineStatus === 'error'
+                        ? playerNightMode
+                          ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                          : 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                        : playerNightMode
+                          ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                          : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
                   }`}
                 >
-                  {isDownloading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                  {isOfflineSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   ) : isDownloaded ? (
-                    <Check className="w-4 h-4" />
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                  ) : offlineStatus === 'error' ? (
+                    <RefreshCw className="w-4 h-4" aria-hidden="true" />
                   ) : (
-                    <Download className="w-4 h-4" />
+                    <Download className="w-4 h-4" aria-hidden="true" />
                   )}
                   <span>
-                    {isDownloading
-                      ? 'Saving...'
+                    {isOfflineSaving
+                      ? offlineProgressPercent !== undefined
+                        ? `Saving ${offlineProgressPercent}%`
+                        : 'Saving...'
                       : isDownloaded
                         ? 'Saved Offline'
-                        : 'Save Offline'}
+                        : offlineStatus === 'error'
+                          ? 'Retry Save'
+                          : 'Save Offline'}
                   </span>
                 </button>
               )}

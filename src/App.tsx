@@ -1,13 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import type {
   CatalogItem,
   CatalogTrack,
   OfflineTrackRecord,
+  PlaybackMode,
   SyncState,
   UserPreferences,
 } from './types/catalog';
+import {
+  isVethathiriItem,
+  isVethathiriTrackId,
+  isVideoTrack,
+} from './data/catalog';
 import {
   getDemoUser,
   isDemoMode,
@@ -24,15 +30,23 @@ import {
 import {
   downloadTrackForOffline,
   listOfflineTracks,
+  reconcileOfflineIndex,
   removeOfflineTrack,
+  subscribeOfflineIndex,
 } from './services/driveAudio';
+import { NativeAudioPlayer } from './services/nativeAudio';
 import {
+  addVethathiriBookmark,
+  deleteVethathiriBookmark,
   loadLocalSyncState,
   markSessionCompleted,
+  recordRecentTrack,
   saveResumePosition,
   subscribeSyncState,
   syncWithFirestore,
+  toggleFavouriteTrack,
   updatePreferences,
+  updateVethathiriBookmark,
 } from './services/syncStore';
 import { Navigation, type NavTab } from './components/Navigation';
 import { PackDetailModal } from './components/PackDetailModal';
@@ -70,18 +84,35 @@ export function App() {
   const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
   const [isPlayerExpanded, setIsPlayerExpanded] = useState(false);
-  const [autoPlayNext, setAutoPlayNext] = useState(false);
-  const [isLooping, setIsLooping] = useState(false);
-  const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
+  const [isPlaybackActive, setIsPlaybackActive] = useState(false);
+
+  const [sleepTimerPresetMinutes, setSleepTimerPresetMinutes] = useState<number | null>(
+    null,
+  );
+  const [sleepTimerStopAtMs, setSleepTimerStopAtMs] = useState<number | null>(null);
+  const [sleepTimerRemainingSeconds, setSleepTimerRemainingSeconds] = useState<
+    number | null
+  >(null);
+
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
 
+  const notificationPermRequestedRef = useRef(false);
   const uid = authSession.user?.uid ?? null;
 
   // Subscribe to local sync state changes
   useEffect(() => {
     return subscribeSyncState((next) => setSyncState(next));
+  }, []);
+
+  // Subscribe to live offline index updates (progress %, downloaded, errors) and reconcile on startup
+  useEffect(() => {
+    const unsubscribe = subscribeOfflineIndex((nextIndex) => {
+      setOfflineMap({ ...nextIndex });
+    });
+    void reconcileOfflineIndex().catch(() => {});
+    return unsubscribe;
   }, []);
 
   // Subscribe to Firebase auth changes and sync with Firestore when signed in
@@ -119,10 +150,10 @@ export function App() {
   }, [syncState.preferences.theme]);
 
   // Silent startup update check on Android APK
-  const handleCheckForUpdates = useCallback(async () => {
+  const handleCheckForUpdates = useCallback(async (force?: boolean) => {
     setCheckingUpdates(true);
     try {
-      const result = await checkForAndroidUpdate();
+      const result = await checkForAndroidUpdate({ force });
       setUpdateInfo(result);
       if (result.updateAvailable) {
         setUpdateDismissed(false);
@@ -135,12 +166,79 @@ export function App() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    void handleCheckForUpdates().catch(() => {
+    void handleCheckForUpdates(false).catch(() => {
       // Offline or GitHub unreachable on startup; ignore silently
     });
   }, [handleCheckForUpdates]);
 
-  // Android hardware Back button handling
+  // Countdown tick for active sleep timer (both Web and Android)
+  useEffect(() => {
+    if (sleepTimerStopAtMs === null) {
+      setSleepTimerRemainingSeconds(null);
+      return undefined;
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((sleepTimerStopAtMs - Date.now()) / 1000));
+      setSleepTimerRemainingSeconds(remaining);
+      if (remaining <= 0 && !Capacitor.isNativePlatform()) {
+        setSleepTimerPresetMinutes(null);
+      }
+    };
+
+    updateRemaining();
+    const intervalId = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [sleepTimerStopAtMs]);
+
+  // Sync native sleep timer events and foreground resume state on Android
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const setup = async () => {
+      const hTick = await NativeAudioPlayer.addListener('sleepTimerTick', (event) => {
+        setSleepTimerStopAtMs(event.stopAtEpochMs);
+        setSleepTimerRemainingSeconds(Math.max(0, event.remainingSeconds));
+      });
+      const hEnd = await NativeAudioPlayer.addListener('sleepTimerEnded', () => {
+        setSleepTimerStopAtMs(null);
+        setSleepTimerRemainingSeconds(null);
+        setSleepTimerPresetMinutes(null);
+      });
+      const hResume = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive) return;
+        void NativeAudioPlayer.getState()
+          .then((state) => {
+            if (state.stopAtEpochMs && state.stopAtEpochMs > Date.now()) {
+              setSleepTimerStopAtMs(state.stopAtEpochMs);
+              setSleepTimerRemainingSeconds(
+                Math.max(0, Math.ceil((state.stopAtEpochMs - Date.now()) / 1000)),
+              );
+            } else if (state.stopAtEpochMs === null) {
+              setSleepTimerStopAtMs((prev) => (prev !== null ? null : prev));
+              setSleepTimerRemainingSeconds((prev) => (prev !== null ? null : prev));
+            }
+          })
+          .catch(() => {});
+      });
+
+      if (disposed) {
+        [hTick, hEnd, hResume].forEach((h) => void h.remove());
+        return;
+      }
+      handles.push(hTick, hEnd, hResume);
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      handles.forEach((h) => void h.remove());
+    };
+  }, []);
+
+  // Android hardware Back button handling: move to background while audio plays instead of killing playback
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return undefined;
     const listenerPromise = CapacitorApp.addListener('backButton', () => {
@@ -156,13 +254,17 @@ export function App() {
         setActiveTab('today');
         return;
       }
+      if (isPlaybackActive) {
+        void NativeAudioPlayer.moveToBackground().catch(() => {});
+        return;
+      }
       void CapacitorApp.exitApp();
     });
 
     return () => {
       void listenerPromise.then((handle) => handle.remove());
     };
-  }, [isPlayerExpanded, selectedPack, activeTab]);
+  }, [isPlayerExpanded, selectedPack, activeTab, isPlaybackActive]);
 
   const isSleepNightMode =
     activeTab === 'sleep' && syncState.preferences.autoSleepNightMode;
@@ -173,24 +275,100 @@ export function App() {
     [offlineMap],
   );
 
+  const requestAndroidNotificationPermissionIfNeeded = useCallback(() => {
+    if (!Capacitor.isNativePlatform() || notificationPermRequestedRef.current) {
+      return;
+    }
+    notificationPermRequestedRef.current = true;
+    void NativeAudioPlayer.requestNotificationPermission().catch(() => {});
+  }, []);
+
   const handlePlayTrack = useCallback(
     (track: CatalogTrack, item: CatalogItem, options?: PlayTrackOptions) => {
+      if (!isVideoTrack(track)) {
+        requestAndroidNotificationPermissionIfNeeded();
+      }
+      if (options?.playbackMode) {
+        updatePreferences({ playbackMode: options.playbackMode }, uid);
+      } else if (options?.loop) {
+        updatePreferences({ playbackMode: 'repeat_track' }, uid);
+      }
       setActivePlayback({
         track,
         item,
         nightMode: options?.nightMode,
+        startPositionSeconds: options?.startPositionSeconds,
+        playSessionNonce: Date.now(),
       });
-      setIsLooping(Boolean(options?.loop));
-      setAutoPlayNext(!options?.loop && !options?.nightMode && item.section !== 'sleep');
     },
-    [],
+    [uid, requestAndroidNotificationPermissionIfNeeded],
   );
 
-  const handlePlayLocalTrack = useCallback((playback: ActivePlayback) => {
-    setActivePlayback(playback);
-    setAutoPlayNext(true);
-    setIsLooping(false);
+  const handlePlayLocalTrack = useCallback(
+    (playback: ActivePlayback) => {
+      requestAndroidNotificationPermissionIfNeeded();
+      setActivePlayback({
+        ...playback,
+        playSessionNonce: Date.now(),
+      });
+    },
+    [requestAndroidNotificationPermissionIfNeeded],
+  );
+
+  const handleChangePlaybackMode = useCallback(
+    (mode: PlaybackMode) => {
+      updatePreferences({ playbackMode: mode }, uid);
+    },
+    [uid],
+  );
+
+  const handleClearSleepTimer = useCallback(() => {
+    setSleepTimerPresetMinutes(null);
+    setSleepTimerStopAtMs(null);
+    setSleepTimerRemainingSeconds(null);
+    if (Capacitor.isNativePlatform()) {
+      void NativeAudioPlayer.clearSleepTimer().catch(() => {});
+    }
   }, []);
+
+  const handleSetSleepTimer = useCallback(
+    (minutes: number | null) => {
+      if (!minutes || minutes <= 0) {
+        handleClearSleepTimer();
+        return;
+      }
+      setSleepTimerPresetMinutes(minutes);
+      const isWebOnlyPlayback =
+        !Capacitor.isNativePlatform() ||
+        Boolean(
+          activePlayback &&
+            (isVideoTrack(activePlayback.track) || activePlayback.localObjectUrl),
+        );
+
+      if (!isWebOnlyPlayback) {
+        void NativeAudioPlayer.setSleepTimer({ durationMinutes: minutes })
+          .then(({ stopAtEpochMs }) => {
+            const validStop =
+              stopAtEpochMs > Date.now() ? stopAtEpochMs : Date.now() + minutes * 60_000;
+            setSleepTimerStopAtMs(validStop);
+            setSleepTimerRemainingSeconds(
+              Math.max(0, Math.ceil((validStop - Date.now()) / 1000)),
+            );
+          })
+          .catch(() => {
+            const fallbackStop = Date.now() + minutes * 60_000;
+            setSleepTimerStopAtMs(fallbackStop);
+            setSleepTimerRemainingSeconds(Math.round(minutes * 60));
+          });
+        return;
+      }
+
+      const stopAt = Date.now() + minutes * 60_000;
+      setSleepTimerStopAtMs(stopAt);
+      setSleepTimerRemainingSeconds(Math.round(minutes * 60));
+    },
+    [activePlayback, handleClearSleepTimer],
+  );
 
   const handleDownloadTrack = useCallback(
     async (track: CatalogTrack) => {
@@ -207,21 +385,29 @@ export function App() {
 
   const handleClearAllOffline = useCallback(async () => {
     const ids = Object.keys(offlineMap);
-    for (const id of ids) {
-      await removeOfflineTrack(id);
-    }
+    await Promise.all(ids.map((id) => removeOfflineTrack(id)));
     setOfflineMap(buildOfflineMap());
   }, [offlineMap]);
 
   const handleMarkComplete = useCallback(
-    (trackId: string, packId: string, durationSeconds: number) => {
-      markSessionCompleted(trackId, packId, durationSeconds, uid);
+    (
+      trackId: string,
+      packId: string,
+      durationSeconds: number,
+      playSessionId?: string,
+    ) => {
+      markSessionCompleted(trackId, packId, durationSeconds, uid, playSessionId);
     },
     [uid],
   );
 
   const handleSaveResume = useCallback(
-    (trackId: string, packId: string, positionSeconds: number, durationSeconds: number) => {
+    (
+      trackId: string,
+      packId: string,
+      positionSeconds: number,
+      durationSeconds: number,
+    ) => {
       saveResumePosition(
         {
           trackId,
@@ -232,6 +418,49 @@ export function App() {
         },
         uid,
       );
+    },
+    [uid],
+  );
+
+  const handleRecordRecent = useCallback(
+    (trackId: string, packId: string) => {
+      recordRecentTrack(trackId, packId, uid);
+    },
+    [uid],
+  );
+
+  const handleToggleFavourite = useCallback(
+    (trackId: string) => {
+      toggleFavouriteTrack(trackId, uid);
+    },
+    [uid],
+  );
+
+  const handleAddVethathiriBookmark = useCallback(
+    (trackId: string, packId: string, positionSeconds: number, label?: string) => {
+      addVethathiriBookmark(
+        {
+          trackId,
+          packId,
+          positionSeconds,
+          label: label?.trim() || 'Bookmark',
+        },
+        uid,
+      );
+    },
+    [uid],
+  );
+
+  const handleUpdateVethathiriBookmark = useCallback(
+    (trackId: string, bookmarkId: string, label: string) => {
+      updateVethathiriBookmark(trackId, bookmarkId, { label }, uid);
+    },
+    [uid],
+  );
+
+  const handleDeleteVethathiriBookmark = useCallback(
+    (trackId: string, bookmarkId: string) => {
+      deleteVethathiriBookmark(trackId, bookmarkId, uid);
     },
     [uid],
   );
@@ -260,9 +489,30 @@ export function App() {
     });
   }, []);
 
+  const activeIsVethathiri = activePlayback
+    ? isVethathiriItem(activePlayback.item) || isVethathiriTrackId(activePlayback.track.id)
+    : false;
+
   const resumeSeconds = activePlayback
-    ? syncState.resumePositions[activePlayback.track.id]?.positionSeconds ?? 0
+    ? activeIsVethathiri
+      ? syncState.vethathiri.resumePositions[activePlayback.track.id]?.positionSeconds ?? 0
+      : syncState.resumePositions[activePlayback.track.id]?.positionSeconds ?? 0
     : 0;
+
+  const activeCompletedTrackIds = activeIsVethathiri
+    ? syncState.vethathiri.completedTrackIds
+    : syncState.completedTrackIds;
+
+  const activeIsFavourite = activePlayback
+    ? activeIsVethathiri
+      ? syncState.vethathiri.favouriteTrackIds.includes(activePlayback.track.id)
+      : syncState.favouriteTrackIds.includes(activePlayback.track.id)
+    : false;
+
+  const activeVethathiriBookmarks =
+    activePlayback && activeIsVethathiri
+      ? syncState.vethathiri.bookmarksByTrackId[activePlayback.track.id] ?? []
+      : [];
 
   return (
     <div
@@ -298,15 +548,15 @@ export function App() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => openApkDownload(updateInfo.downloadUrl)}
-                  className="px-3.5 py-1.5 rounded-xl bg-brand-orange text-white text-xs font-semibold shadow-sm"
+                  onClick={() => void openApkDownload(updateInfo.downloadUrl)}
+                  className="px-3.5 py-1.5 rounded-xl bg-brand-orange text-white text-xs font-semibold shadow-sm min-h-[36px]"
                 >
                   Update
                 </button>
                 <button
                   type="button"
                   onClick={() => setUpdateDismissed(true)}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-stone-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-stone-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 min-h-[36px]"
                 >
                   Later
                 </button>
@@ -318,6 +568,9 @@ export function App() {
             <TodayPage
               syncState={syncState}
               userName={authSession.user?.displayName}
+              favouriteTrackIds={syncState.favouriteTrackIds}
+              recentTracks={syncState.recentTracks}
+              onToggleFavourite={handleToggleFavourite}
               onPlayTrack={handlePlayTrack}
               onOpenPack={setSelectedPack}
               onNavigateExplore={() => setActiveTab('meditate')}
@@ -329,17 +582,20 @@ export function App() {
               completedTrackIds={syncState.completedTrackIds}
               offlineMap={offlineMap}
               onOpenPack={setSelectedPack}
+              onPlayTrack={handlePlayTrack}
             />
           )}
 
           {activeTab === 'vethathiri' && (
             <VethathiriPage
-              completedTrackIds={syncState.completedTrackIds}
+              completedTrackIds={syncState.vethathiri.completedTrackIds}
+              vethathiriState={syncState.vethathiri}
               currentTrackId={activePlayback?.track.id}
               offlineMap={offlineMap}
               onPlayTrack={handlePlayTrack}
               onDownloadTrack={handleDownloadTrack}
               onRemoveTrackOffline={handleRemoveTrackOffline}
+              onToggleFavourite={handleToggleFavourite}
             />
           )}
 
@@ -347,12 +603,11 @@ export function App() {
             <SleepPage
               completedTrackIds={syncState.completedTrackIds}
               offlineMap={offlineMap}
-              sleepTimerMinutes={sleepTimerMinutes}
+              sleepTimerMinutes={sleepTimerPresetMinutes}
               nightMode={isSleepNightMode}
-              onSetSleepTimer={setSleepTimerMinutes}
+              onSetSleepTimer={handleSetSleepTimer}
               onPlayTrack={handlePlayTrack}
               onOpenPack={setSelectedPack}
-              onNavigateVethathiri={() => setActiveTab('vethathiri')}
             />
           )}
 
@@ -371,7 +626,7 @@ export function App() {
               offlineMap={offlineMap}
               updateInfo={updateInfo}
               checkingUpdates={checkingUpdates}
-              onCheckForUpdates={handleCheckForUpdates}
+              onCheckForUpdates={() => handleCheckForUpdates(true)}
               onSignIn={handleSignIn}
               onSignOut={handleSignOut}
               onUpdatePreferences={handleUpdatePreferences}
@@ -385,10 +640,20 @@ export function App() {
       {selectedPack && (
         <PackDetailModal
           item={selectedPack}
-          completedTrackIds={syncState.completedTrackIds}
+          completedTrackIds={
+            isVethathiriItem(selectedPack)
+              ? syncState.vethathiri.completedTrackIds
+              : syncState.completedTrackIds
+          }
           currentTrackId={activePlayback?.track.id}
           offlineMap={offlineMap}
           nightMode={isSleepNightMode || selectedPack.section === 'sleep'}
+          favouriteTrackIds={
+            isVethathiriItem(selectedPack)
+              ? syncState.vethathiri.favouriteTrackIds
+              : syncState.favouriteTrackIds
+          }
+          onToggleFavourite={handleToggleFavourite}
           onClose={() => setSelectedPack(null)}
           onPlayTrack={handlePlayTrack}
           onDownloadTrack={handleDownloadTrack}
@@ -399,36 +664,52 @@ export function App() {
       <AudioPlayer
         playback={activePlayback}
         driveAccessToken={authSession.driveAccessToken}
-        completedTrackIds={syncState.completedTrackIds}
+        completedTrackIds={activeCompletedTrackIds}
         offlineMap={offlineMap}
         resumeSeconds={resumeSeconds}
         defaultNightMode={isSleepNightMode}
         reducedMotion={syncState.preferences.reducedMotion}
-        sleepTimerMinutes={sleepTimerMinutes}
-        isLooping={isLooping}
-        onToggleLoop={() => setIsLooping((prev) => !prev)}
+        playbackMode={syncState.preferences.playbackMode}
+        onChangePlaybackMode={handleChangePlaybackMode}
+        sleepTimerStopAtMs={sleepTimerStopAtMs}
+        sleepTimerRemainingSeconds={sleepTimerRemainingSeconds}
+        onSetSleepTimer={handleSetSleepTimer}
+        onClearSleepTimer={handleClearSleepTimer}
+        vethathiriBookmarks={activeVethathiriBookmarks}
+        onAddBookmark={handleAddVethathiriBookmark}
+        onUpdateBookmark={handleUpdateVethathiriBookmark}
+        onDeleteBookmark={handleDeleteVethathiriBookmark}
+        isFavourite={activeIsFavourite}
+        onToggleFavourite={handleToggleFavourite}
+        onSignIn={handleSignIn}
+        isDemoAuth={authSession.isDemo}
         isExpanded={isPlayerExpanded}
         onExpandedChange={setIsPlayerExpanded}
         onClose={() => {
           setIsPlayerExpanded(false);
           setActivePlayback(null);
-          setIsLooping(false);
+          setIsPlaybackActive(false);
         }}
-        autoPlayNext={autoPlayNext}
-        onToggleAutoPlayNext={() => setAutoPlayNext((prev) => !prev)}
         onSelectTrack={(track, item) => {
-          setActivePlayback((current) => current && ({
-            ...current,
-            track,
-            item,
-            localObjectUrl: current.localUrls?.[track.id],
-          }));
+          setActivePlayback((current) =>
+            current
+              ? {
+                  ...current,
+                  track,
+                  item,
+                  localObjectUrl: current.localUrls?.[track.id],
+                  startPositionSeconds: undefined,
+                  playSessionNonce: Date.now(),
+                }
+              : null,
+          );
         }}
         onMarkComplete={handleMarkComplete}
         onSaveResume={handleSaveResume}
+        onRecordRecent={handleRecordRecent}
         onDownloadTrack={handleDownloadTrack}
         onRemoveTrackOffline={handleRemoveTrackOffline}
-        onClearSleepTimer={() => setSleepTimerMinutes(null)}
+        onPlaybackActiveChange={setIsPlaybackActive}
       />
     </div>
   );

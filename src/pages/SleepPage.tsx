@@ -1,10 +1,7 @@
 import {
-  Clock,
   CloudMoon,
-  Flower2,
   Moon,
   Play,
-  Repeat,
   Timer,
   Volume2,
 } from 'lucide-react';
@@ -12,9 +9,7 @@ import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/cat
 import type { PlayTrackOptions } from '../components/AudioPlayer';
 import {
   catalog,
-  formatTime,
   getNextUncompletedTrack,
-  getTrackDisplayTitle,
 } from '../data/catalog';
 
 interface SleepPageProps {
@@ -48,17 +43,12 @@ export function SleepPage({
   onSetSleepTimer,
   onPlayTrack,
   onOpenPack,
-  onNavigateVethathiri,
 }: SleepPageProps) {
   const sleepItems = catalog.sections.sleep ?? [];
   const featured = sleepItems[0];
   const featuredTrack = featured
     ? getNextUncompletedTrack(featured, completedTrackIds)
     : undefined;
-  const vethathiriItem = catalog.sections.vethathiri?.[0];
-  const bodyRelaxationTrack =
-    vethathiriItem?.tracks.find((t) => t.isPriorityPick) ??
-    vethathiriItem?.tracks[0];
 
   return (
     <div className="space-y-6 pb-8">
@@ -66,7 +56,7 @@ export function SleepPage({
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400 mb-1">
-            <Moon className="w-4 h-4" />
+            <Moon className="w-4 h-4" aria-hidden="true" />
             <span>{nightMode ? 'Sleep Night Mode Active' : 'Sleep Sanctuary'}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
@@ -83,26 +73,29 @@ export function SleepPage({
 
         {/* Sleep Timer Selector */}
         <div
-          className={`inline-flex items-center gap-1.5 p-1.5 rounded-2xl border self-start ${
+          role="group"
+          aria-label="Sleep timer"
+          className={`inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border self-start ${
             nightMode
               ? 'bg-slate-900/90 border-slate-800'
               : 'bg-white dark:bg-brand-twilight border-stone-200/80 dark:border-slate-800'
           }`}
         >
-          <Timer className="w-4 h-4 text-indigo-400 ml-2 mr-1" />
+          <Timer className="w-4 h-4 text-indigo-400 ml-2 mr-1" aria-hidden="true" />
           {TIMER_OPTIONS.map((opt) => {
             const active = sleepTimerMinutes === opt.value;
             return (
               <button
                 key={opt.label}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSetSleepTimer(opt.value)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-indigo-500 text-white'
                     : nightMode
-                      ? 'text-slate-400 hover:text-slate-200'
-                      : 'text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800'
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
                 }`}
               >
                 {opt.label}
@@ -124,7 +117,7 @@ export function SleepPage({
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2.5 max-w-xl">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300">
-                <CloudMoon className="w-3.5 h-3.5" />
+                <CloudMoon className="w-3.5 h-3.5" aria-hidden="true" />
                 Tonight&apos;s Wind-Down
               </span>
               <h2 className="text-2xl font-bold">{featured.title}</h2>
@@ -133,103 +126,21 @@ export function SleepPage({
               </p>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => onPlayTrack(featuredTrack, featured)}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-lg transition-colors"
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                 <span>Listen Now</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenPack(featured)}
-                className="px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition-colors"
+                className="min-h-[44px] px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition-colors"
               >
                 All Tracks ({featured.tracks.length})
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Featured Vethathiri Maharishi Body Relaxation Pick */}
-      {vethathiriItem && bodyRelaxationTrack && (
-        <section
-          aria-label="Featured Body Relaxation by Vethathiri Maharishi"
-          className="rounded-3xl p-6 border border-amber-500/30 bg-gradient-to-br from-amber-950/90 via-slate-900 to-violet-950/90 text-slate-100 shadow-md"
-        >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="space-y-2 max-w-xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                  <Flower2 className="w-3.5 h-3.5 text-amber-300" />
-                  Vethathiri Maharishi · Sleep &amp; Body/Mind Relaxation
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs text-slate-300 font-medium">
-                  <Clock className="w-3.5 h-3.5 text-amber-300" />
-                  {formatTime(bodyRelaxationTrack.durationSeconds ?? 1110)}
-                </span>
-              </div>
-
-              <h2 className="text-xl sm:text-2xl font-bold">
-                {getTrackDisplayTitle(bodyRelaxationTrack)}
-                {bodyRelaxationTrack.tamilTitle ? (
-                  <span className="ml-2 text-sm font-medium text-amber-200/90">
-                    · {bodyRelaxationTrack.tamilTitle}
-                  </span>
-                ) : null}
-              </h2>
-
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                {bodyRelaxationTrack.description}
-              </p>
-              {bodyRelaxationTrack.posture && (
-                <p className="text-xs text-amber-200/90">
-                  <strong>Posture:</strong> {bodyRelaxationTrack.posture}
-                </p>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  onPlayTrack(bodyRelaxationTrack, vethathiriItem, {
-                    nightMode: true,
-                  })
-                }
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold shadow-md transition-transform active:scale-95"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Play Now</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onPlayTrack(bodyRelaxationTrack, vethathiriItem, {
-                    loop: true,
-                    nightMode: true,
-                  })
-                }
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl bg-violet-600/80 hover:bg-violet-500 text-white text-sm font-semibold transition-colors"
-              >
-                <Repeat className="w-4 h-4" />
-                <span>Loop for Sleep</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigateVethathiri
-                    ? onNavigateVethathiri()
-                    : onOpenPack(vethathiriItem)
-                }
-                className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition-colors"
-              >
-                SKY Sanctuary (12)
               </button>
             </div>
           </div>
@@ -248,14 +159,14 @@ export function SleepPage({
               key={item.id}
               type="button"
               onClick={() => onOpenPack(item)}
-              className={`text-left rounded-3xl p-5 border transition-all flex flex-col justify-between gap-4 ${
+              className={`text-left rounded-3xl p-5 border transition-colors flex flex-col justify-between gap-4 ${
                 nightMode
                   ? 'bg-[#1E293B]/70 border-slate-800 hover:border-indigo-500/50 text-slate-100'
                   : 'bg-white dark:bg-brand-twilight border-stone-200/80 dark:border-slate-800 hover:border-indigo-400/50'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center justify-between gap-2 mb-3">
                   <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-400">
                     {item.category}
                   </span>
@@ -264,7 +175,7 @@ export function SleepPage({
                       nightMode ? 'text-slate-400' : 'text-stone-500 dark:text-slate-400'
                     }`}
                   >
-                    <Volume2 className="w-3.5 h-3.5" />
+                    <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                     {item.tracks.length} tracks
                   </span>
                 </div>
