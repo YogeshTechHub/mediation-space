@@ -4,6 +4,7 @@ export type NativePauseReason = 'user' | 'focus' | 'noisy' | 'timer' | 'ended' |
 
 export interface PlayNativeTrackOptions {
   url: string;
+  fallbackUrl?: string;
   headers?: Record<string, string>;
   title: string;
   artist: string;

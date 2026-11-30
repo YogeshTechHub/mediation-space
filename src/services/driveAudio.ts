@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import type { CatalogTrack, OfflineTrackRecord } from '../types/catalog';
-import { getStoredDriveAccessToken } from './firebase';
+import { getStoredDriveAccessToken, setStoredDriveAccessToken } from './firebase';
 
 const OFFLINE_CACHE_NAME = 'mediation-space-audio-v1';
 const OFFLINE_INDEX_KEY = 'mediation_space_offline_tracks';
@@ -20,6 +20,7 @@ export interface DownloadTrackOptions {
 
 export interface NativePlaybackSource {
   url: string;
+  fallbackUrl?: string;
   headers?: Record<string, string>;
   source: 'offline' | 'oauth' | 'public';
 }
@@ -112,6 +113,52 @@ function buildPublicShareFallbackUrl(driveFileId: string): string {
   return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveFileId)}`;
 }
 
+function buildPublicOrApiKeyUrl(driveFileId: string): string {
+  const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
+  return apiKey
+    ? buildDriveApiUrl(driveFileId, apiKey)
+    : buildPublicShareFallbackUrl(driveFileId);
+}
+
+function isHtmlResponse(response: Response): boolean {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  return contentType.includes('text/html');
+}
+
+function isVideoLikeTrack(track: TrackForAudioResolution): boolean {
+  const ext = track.extension?.toLowerCase();
+  return ext === 'mp4' || track.mimeType.toLowerCase().startsWith('video/');
+}
+
+async function probeOAuthDriveUrl(
+  url: string,
+  token: string,
+): Promise<'valid' | 'expired' | 'html' | 'unknown'> {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch(url, {
+      method: 'HEAD',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (response.status === 401 || response.status === 403) {
+      return 'expired';
+    }
+    if (!response.ok) {
+      return 'unknown';
+    }
+    if (isHtmlResponse(response)) {
+      return 'html';
+    }
+    return 'valid';
+  } catch {
+    return 'unknown';
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+}
+
 async function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -176,29 +223,41 @@ async function fetchDriveAudioBlob(
 
   // 1. Prefer authenticated Drive v3 API when user has an OAuth token
   if (token) {
-    const authedResponse = await fetch(buildDriveApiUrl(driveFileId), {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-    if (authedResponse.ok) {
-      return await readResponseBlobWithProgress(authedResponse, mimeType, report);
+    try {
+      const authedResponse = await fetch(buildDriveApiUrl(driveFileId), {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (authedResponse.status === 401 || authedResponse.status === 403) {
+        setStoredDriveAccessToken(null);
+      } else if (authedResponse.ok && !isHtmlResponse(authedResponse)) {
+        return await readResponseBlobWithProgress(authedResponse, mimeType, report);
+      }
+    } catch {
+      // Fall through to API key / public fallback
     }
   }
 
   // 2. Try Drive v3 API with public API key if configured
   if (apiKey) {
-    const keyResponse = await fetch(buildDriveApiUrl(driveFileId, apiKey));
-    if (keyResponse.ok) {
-      return await readResponseBlobWithProgress(keyResponse, mimeType, report);
+    try {
+      const keyResponse = await fetch(buildDriveApiUrl(driveFileId, apiKey));
+      if (keyResponse.ok && !isHtmlResponse(keyResponse)) {
+        return await readResponseBlobWithProgress(keyResponse, mimeType, report);
+      }
+    } catch {
+      // Fall through to public/shared Drive download link
     }
   }
 
   // 3. Fallback to public/shared Drive download link for multi-user access
   const publicResponse = await fetch(buildPublicShareFallbackUrl(driveFileId));
-  if (!publicResponse.ok) {
+  if (!publicResponse.ok || isHtmlResponse(publicResponse)) {
     throw new Error(
-      `Unable to stream Google Drive file (${driveFileId}): HTTP ${publicResponse.status}`,
+      `Unable to stream Google Drive file (${driveFileId}): ${
+        publicResponse.ok ? 'unexpected HTML response' : `HTTP ${publicResponse.status}`
+      }`,
     );
   }
   return await readResponseBlobWithProgress(publicResponse, mimeType, report);
@@ -314,6 +373,76 @@ export async function isTrackDownloaded(trackId: string): Promise<boolean> {
   return false;
 }
 
+async function resolveOfflineVideoBlobUrl(
+  track: TrackForAudioResolution,
+  record: OfflineTrackRecord | null,
+): Promise<{ url: string; source: 'offline'; revoke: () => void } | null> {
+  const mimeType = track.mimeType || 'video/mp4';
+
+  if (Capacitor.isNativePlatform()) {
+    const fileName = resolveStoredFileName(record, track);
+    const uriResult = await Filesystem.getUri({
+      path: `${NATIVE_AUDIO_DIR}/${fileName}`,
+      directory: Directory.Data,
+    });
+    const response = await fetch(Capacitor.convertFileSrc(uriResult.uri));
+    if (!response.ok) {
+      throw new Error(`Unable to read offline video file (${track.id}): HTTP ${response.status}`);
+    }
+    const buffer = await response.arrayBuffer();
+    const blob = new Blob([buffer], { type: mimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    return {
+      url: objectUrl,
+      source: 'offline',
+      revoke: () => URL.revokeObjectURL(objectUrl),
+    };
+  }
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    const cache = await caches.open(OFFLINE_CACHE_NAME);
+    const cachedResponse = await cache.match(buildDriveApiUrl(track.driveFileId));
+    if (cachedResponse) {
+      const rawBlob = await cachedResponse.blob();
+      const blob =
+        rawBlob.type === mimeType ? rawBlob : new Blob([rawBlob], { type: mimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      return {
+        url: objectUrl,
+        source: 'offline',
+        revoke: () => URL.revokeObjectURL(objectUrl),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Downloads a video track completely (if not already cached) and resolves a
+ * `blob:` URL so HTML5 `<video>` plays reliably on both Web and Android WebView
+ * without byte-range 206 streaming issues.
+ */
+export async function resolveVideoPlayableUrl(
+  track: TrackForAudioResolution,
+  oauthToken?: string | null,
+  onProgress?: (progressPercent: number) => void,
+): Promise<{ url: string; source: 'offline'; revoke: () => void }> {
+  const downloaded = await isTrackDownloaded(track.id);
+  if (!downloaded) {
+    await downloadTrackForOffline(track, oauthToken, onProgress);
+  } else {
+    onProgress?.(100);
+  }
+
+  const record = getOfflineTrackRecord(track.id);
+  const resolved = await resolveOfflineVideoBlobUrl(track, record);
+  if (!resolved) {
+    throw new Error(`Offline video cache unavailable for ${track.id}`);
+  }
+  return resolved;
+}
+
 /**
  * Resolves a native playback source for Android ExoPlayer without buffering
  * entire audio streams into JavaScript RAM.
@@ -344,20 +473,37 @@ export async function resolveNativePlaybackSource(
     }
   }
 
+  const fallbackUrl = buildPublicOrApiKeyUrl(track.driveFileId);
   const token = driveAccessToken ?? getStoredDriveAccessToken();
   if (token) {
+    const driveApiUrl = buildDriveApiUrl(track.driveFileId);
+    const probe = await probeOAuthDriveUrl(driveApiUrl, token);
+    if (probe === 'expired') {
+      setStoredDriveAccessToken(null);
+      return {
+        url: fallbackUrl,
+        fallbackUrl,
+        source: 'public',
+      };
+    }
+    if (probe === 'html') {
+      return {
+        url: fallbackUrl,
+        fallbackUrl,
+        source: 'public',
+      };
+    }
     return {
-      url: buildDriveApiUrl(track.driveFileId),
+      url: driveApiUrl,
+      fallbackUrl,
       headers: { Authorization: `Bearer ${token}` },
       source: 'oauth',
     };
   }
 
-  const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
   return {
-    url: apiKey
-      ? buildDriveApiUrl(track.driveFileId, apiKey)
-      : buildPublicShareFallbackUrl(track.driveFileId),
+    url: fallbackUrl,
+    fallbackUrl,
     source: 'public',
   };
 }
@@ -376,15 +522,20 @@ export async function resolveTrackAudioUrl(
   // 1. Check native Capacitor Filesystem cache first on Android/iOS
   if (Capacitor.isNativePlatform() && record?.status === 'downloaded') {
     try {
-      const fileName = resolveStoredFileName(record, track);
-      const uriResult = await Filesystem.getUri({
-        path: `${NATIVE_AUDIO_DIR}/${fileName}`,
-        directory: Directory.Data,
-      });
-      return {
-        url: Capacitor.convertFileSrc(uriResult.uri),
-        source: 'offline',
-      };
+      if (isVideoLikeTrack(track)) {
+        const videoBlob = await resolveOfflineVideoBlobUrl(track, record);
+        if (videoBlob) return videoBlob;
+      } else {
+        const fileName = resolveStoredFileName(record, track);
+        const uriResult = await Filesystem.getUri({
+          path: `${NATIVE_AUDIO_DIR}/${fileName}`,
+          directory: Directory.Data,
+        });
+        return {
+          url: Capacitor.convertFileSrc(uriResult.uri),
+          source: 'offline',
+        };
+      }
     } catch {
       // Fall through to network if native file is missing
     }
@@ -416,7 +567,9 @@ export async function resolveTrackAudioUrl(
       const response = await fetch(buildDriveApiUrl(track.driveFileId), {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        setStoredDriveAccessToken(null);
+      } else if (response.ok && !isHtmlResponse(response)) {
         const blob = await response.blob();
         const objectUrl = URL.createObjectURL(blob);
         return {
@@ -431,11 +584,8 @@ export async function resolveTrackAudioUrl(
   }
 
   // 4. Multi-user public/shared link fallback
-  const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
   return {
-    url: apiKey
-      ? buildDriveApiUrl(track.driveFileId, apiKey)
-      : buildPublicShareFallbackUrl(track.driveFileId),
+    url: buildPublicOrApiKeyUrl(track.driveFileId),
     source: 'public',
   };
 }

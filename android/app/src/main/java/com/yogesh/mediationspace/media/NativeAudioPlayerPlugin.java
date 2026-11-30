@@ -145,13 +145,14 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
         String artist = call.getString("artist", "");
         String album = call.getString("album", "");
         String trackId = call.getString("trackId");
+        String fallbackUrl = call.getString("fallbackUrl");
         Double startPosObj = call.getDouble("startPositionSeconds", 0.0);
         double startPositionSeconds = startPosObj != null ? startPosObj : 0.0;
 
         Map<String, String> headers = extractHeaders(call.getObject("headers"));
 
         runWithService(service -> {
-            service.playTrack(url.trim(), headers, title, artist, album, trackId, startPositionSeconds);
+            service.playTrack(url.trim(), headers, fallbackUrl, title, artist, album, trackId, startPositionSeconds);
             call.resolve(okResult());
         });
     }

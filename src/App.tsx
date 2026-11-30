@@ -285,7 +285,9 @@ export function App() {
 
   const handlePlayTrack = useCallback(
     (track: CatalogTrack, item: CatalogItem, options?: PlayTrackOptions) => {
-      if (!isVideoTrack(track)) {
+      if (isVideoTrack(track)) {
+        setIsPlayerExpanded(true);
+      } else {
         requestAndroidNotificationPermissionIfNeeded();
       }
       if (options?.playbackMode) {
@@ -691,6 +693,9 @@ export function App() {
           setIsPlaybackActive(false);
         }}
         onSelectTrack={(track, item) => {
+          if (isVideoTrack(track)) {
+            setIsPlayerExpanded(true);
+          }
           setActivePlayback((current) =>
             current
               ? {

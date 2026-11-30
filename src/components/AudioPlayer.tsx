@@ -14,6 +14,8 @@ import {
   ListOrdered,
   Loader2,
   LogIn,
+  Maximize2,
+  Minimize2,
   Moon,
   Pause,
   Pencil,
@@ -29,6 +31,8 @@ import {
   Timer,
   Trash2,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -42,6 +46,7 @@ import {
   clearMediaSession,
   resolveNativePlaybackSource,
   resolveTrackAudioUrl,
+  resolveVideoPlayableUrl,
   updateMediaSession,
 } from '../services/driveAudio';
 import { NativeAudioPlayer, type NativePauseReason } from '../services/nativeAudio';
@@ -183,6 +188,18 @@ function looksLikeAuthOrDriveError(message: string | null): boolean {
   );
 }
 
+function isAbortError(err: unknown): boolean {
+  if (err instanceof DOMException) {
+    return err.name === 'AbortError';
+  }
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 function PlaybackModeIcon({
   mode,
   className = 'w-4 h-4',
@@ -234,6 +251,7 @@ export function AudioPlayer({
 }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const revokeRef = useRef<(() => void) | undefined>(undefined);
 
   const playSessionIdRef = useRef<string>('');
@@ -245,6 +263,12 @@ export function AudioPlayer({
   const initialResumeRef = useRef<number>(0);
   const loadedSignatureRef = useRef<string | null>(null);
   const isSwitchingNativeRef = useRef<boolean>(false);
+  const isClosingRef = useRef<boolean>(false);
+  const loadTokenRef = useRef<number>(0);
+  const hasEndedRef = useRef<boolean>(false);
+  const mediaUrlRef = useRef<string | null>(null);
+  const initialAutoPlayedKeyRef = useRef<string | null>(null);
+  const playOnVideoExpandRef = useRef<boolean>(false);
   const nativeReadyRef = useRef<boolean>(false);
   const webSleepFadeTotalMsRef = useRef<number>(10_000);
 
@@ -267,8 +291,12 @@ export function AudioPlayer({
     'public',
   );
   const [isLoading, setIsLoading] = useState(false);
+  const [videoDownloadPercent, setVideoDownloadPercent] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [nativePauseReason, setNativePauseReason] = useState<NativePauseReason>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -352,6 +380,38 @@ export function AudioPlayer({
     onPlaybackActiveChange?.(Boolean(playback && isPlaying));
   }, [playback, isPlaying, onPlaybackActiveChange]);
 
+  const safePlayElement = useCallback(
+    (el: HTMLMediaElement | null, onStarted?: () => void) => {
+      if (!el || isClosingRef.current) return;
+      void el
+        .play()
+        .then(() => {
+          if (isClosingRef.current) return;
+          hasEndedRef.current = false;
+          setHasEnded(false);
+          onStarted?.();
+        })
+        .catch((err: unknown) => {
+          if (isAbortError(err) || isClosingRef.current) {
+            return;
+          }
+          setIsPlaying(false);
+        });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
   const getActiveMediaElement = useCallback((): HTMLMediaElement | null => {
     return isVideo ? videoRef.current : audioRef.current;
   }, [isVideo]);
@@ -419,6 +479,8 @@ export function AudioPlayer({
       setCurrentTime(0);
 
       if (isNativeAudioRef.current) {
+        hasEndedRef.current = false;
+        setHasEnded(false);
         setIsPlaying(true);
         void NativeAudioPlayer.seekTo({ positionSeconds: 0 })
           .then(() => NativeAudioPlayer.resume())
@@ -428,7 +490,9 @@ export function AudioPlayer({
         const el = videoRef.current ?? audioRef.current;
         if (el) {
           el.currentTime = 0;
-          void el.play().catch(() => setIsPlaying(false));
+          safePlayElement(el, () =>
+            recordRecentOnceForSession(activeTrack.id, activeItem.id),
+          );
         }
       }
       return;
@@ -438,6 +502,9 @@ export function AudioPlayer({
       setIsPlaying(false);
       if (nextTrackRef.current) {
         onSelectTrackRef.current(nextTrackRef.current, activeItem);
+      } else {
+        hasEndedRef.current = true;
+        setHasEnded(true);
       }
       return;
     }
@@ -447,13 +514,18 @@ export function AudioPlayer({
       const followingTrack = nextTrackRef.current ?? activeItem.tracks[0];
       if (followingTrack) {
         onSelectTrackRef.current(followingTrack, activeItem);
+      } else {
+        hasEndedRef.current = true;
+        setHasEnded(true);
       }
       return;
     }
 
     // mode === 'off'
     setIsPlaying(false);
-  }, [recordRecentOnceForSession, resetPlaythroughSession]);
+    hasEndedRef.current = true;
+    setHasEnded(true);
+  }, [recordRecentOnceForSession, resetPlaythroughSession, safePlayElement]);
 
   // Subscribe to NativeAudioPlayer events while native audio is active
   useEffect(() => {
@@ -590,10 +662,19 @@ export function AudioPlayer({
 
   useEffect(() => {
     if (!playback || !track || !item || !playbackSignature) {
+      isClosingRef.current = true;
+      loadTokenRef.current += 1;
       loadedSignatureRef.current = null;
       nativeReadyRef.current = false;
+      hasEndedRef.current = false;
+      setHasEnded(false);
+      initialAutoPlayedKeyRef.current = null;
+      playOnVideoExpandRef.current = false;
+      mediaUrlRef.current = null;
       setMediaUrl(null);
       setIsPlaying(false);
+      setIsLoading(false);
+      setVideoDownloadPercent(0);
       setNativePauseReason(null);
       setErrorMsg(null);
       clearMediaSession();
@@ -607,6 +688,12 @@ export function AudioPlayer({
     loadedSignatureRef.current = playbackSignature;
 
     let cancelled = false;
+    const loadToken = ++loadTokenRef.current;
+    isClosingRef.current = false;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    initialAutoPlayedKeyRef.current = null;
+    playOnVideoExpandRef.current = false;
     resetPlaythroughSession(track.id);
     lastResumeSavedRef.current = 0;
     lastPosRef.current = 0;
@@ -616,6 +703,7 @@ export function AudioPlayer({
     setNativePauseReason(null);
     setBookmarkLabelInput('');
     setEditingBookmarkId(null);
+    setVideoDownloadPercent(0);
     setCurrentTime(0);
     setDuration(track.durationSeconds ?? 0);
 
@@ -639,6 +727,7 @@ export function AudioPlayer({
       // Ensure WebView elements are paused before native playback
       audioRef.current?.pause();
       videoRef.current?.pause();
+      mediaUrlRef.current = null;
       setMediaUrl(null);
       setIsLoading(true);
       nativeReadyRef.current = false;
@@ -646,10 +735,13 @@ export function AudioPlayer({
 
       void resolveNativePlaybackSource(track, driveAccessToken)
         .then(async (resolved) => {
-          if (cancelled) return;
+          if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+            return;
+          }
           setSourceType(resolved.source);
           await NativeAudioPlayer.playTrack({
             url: resolved.url,
+            fallbackUrl: resolved.fallbackUrl,
             headers: resolved.headers,
             title: getTrackDisplayTitle(track),
             artist: item.title,
@@ -657,7 +749,9 @@ export function AudioPlayer({
             trackId: track.id,
             startPositionSeconds: computedStartPos,
           });
-          if (cancelled) return;
+          if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+            return;
+          }
           nativeReadyRef.current = true;
           isSwitchingNativeRef.current = false;
           setIsLoading(false);
@@ -666,7 +760,9 @@ export function AudioPlayer({
           recordRecentOnceForSession(track.id, item.id);
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
+          if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+            return;
+          }
           isSwitchingNativeRef.current = false;
           nativeReadyRef.current = false;
           setIsLoading(false);
@@ -678,6 +774,7 @@ export function AudioPlayer({
 
       return () => {
         cancelled = true;
+        isClosingRef.current = true;
       };
     }
 
@@ -689,6 +786,7 @@ export function AudioPlayer({
     }
 
     if (playback.localObjectUrl) {
+      mediaUrlRef.current = playback.localObjectUrl;
       setMediaUrl(playback.localObjectUrl);
       setSourceType('local');
       setIsLoading(false);
@@ -696,19 +794,64 @@ export function AudioPlayer({
     }
 
     setIsLoading(true);
+
+    if (isVideo) {
+      void resolveVideoPlayableUrl(track, driveAccessToken, (pct) => {
+        if (!cancelled && loadTokenRef.current === loadToken && !isClosingRef.current) {
+          setVideoDownloadPercent(pct);
+        }
+      })
+        .then((resolved) => {
+          if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+            resolved.revoke();
+            return;
+          }
+          revokeRef.current = resolved.revoke;
+          mediaUrlRef.current = resolved.url;
+          setMediaUrl(resolved.url);
+          setSourceType(resolved.source);
+          setIsLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+            return;
+          }
+          setIsLoading(false);
+          setIsPlaying(false);
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Unable to download video for playback.',
+          );
+        });
+
+      return () => {
+        cancelled = true;
+        isClosingRef.current = true;
+        mediaUrlRef.current = null;
+        videoRef.current?.pause();
+        setMediaUrl(null);
+        if (revokeRef.current) {
+          revokeRef.current();
+          revokeRef.current = undefined;
+        }
+      };
+    }
+
     void resolveTrackAudioUrl(track, driveAccessToken)
       .then((resolved) => {
-        if (cancelled) {
+        if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
           resolved.revoke?.();
           return;
         }
         revokeRef.current = resolved.revoke;
+        mediaUrlRef.current = resolved.url;
         setMediaUrl(resolved.url);
         setSourceType(resolved.source);
         setIsLoading(false);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
+          return;
+        }
         setIsLoading(false);
         setErrorMsg(
           err instanceof Error ? err.message : 'Unable to load audio stream.',
@@ -717,6 +860,10 @@ export function AudioPlayer({
 
     return () => {
       cancelled = true;
+      isClosingRef.current = true;
+      mediaUrlRef.current = null;
+      audioRef.current?.pause();
+      setMediaUrl(null);
       if (revokeRef.current) {
         revokeRef.current();
         revokeRef.current = undefined;
@@ -726,6 +873,7 @@ export function AudioPlayer({
     playback,
     track,
     item,
+    isVideo,
     playbackSignature,
     isNativeAudio,
     isNativePlatform,
@@ -740,28 +888,46 @@ export function AudioPlayer({
     const el = getActiveMediaElement();
     if (!el || !mediaUrl || !track || !item) return;
 
+    const mediaKey = `${playbackSignature ?? ''}:${mediaUrl}`;
+    let handled = false;
     const handleLoadedMetadata = () => {
+      if (handled || isClosingRef.current) return;
+      handled = true;
       const dur = Number.isFinite(el.duration) ? el.duration : 0;
       setDuration(dur);
       lastDurRef.current = dur;
 
-      const targetStart = initialResumeRef.current;
-      if (targetStart > 0 && (dur <= 0 || targetStart < dur * 0.9 || playback?.startPositionSeconds !== undefined)) {
-        const clamped = dur > 0 ? Math.min(targetStart, Math.max(0, dur - 0.5)) : targetStart;
-        el.currentTime = clamped;
-        setCurrentTime(clamped);
-        lastPosRef.current = clamped;
+      const isInitialPlay = initialAutoPlayedKeyRef.current !== mediaKey;
+      if (isInitialPlay) {
+        initialAutoPlayedKeyRef.current = mediaKey;
+        const targetStart = initialResumeRef.current;
+        if (targetStart > 0 && (dur <= 0 || targetStart < dur * 0.9 || playback?.startPositionSeconds !== undefined)) {
+          const clamped = dur > 0 ? Math.min(targetStart, Math.max(0, dur - 0.5)) : targetStart;
+          el.currentTime = clamped;
+          setCurrentTime(clamped);
+          lastPosRef.current = clamped;
+        }
+        el.volume = 1;
+        safePlayElement(el, () => recordRecentOnceForSession(track.id, item.id));
+        return;
       }
-      el.volume = 1;
-      void el
-        .play()
-        .then(() => {
-          recordRecentOnceForSession(track.id, item.id);
-        })
-        .catch(() => {
-          setIsPlaying(false);
-        });
+
+      // Video re-expanded after being minimized: restore position without forcing play unless requested
+      if (lastPosRef.current > 0) {
+        const clamped = dur > 0 ? Math.min(lastPosRef.current, Math.max(0, dur - 0.5)) : lastPosRef.current;
+        el.currentTime = clamped;
+      }
+      if (playOnVideoExpandRef.current) {
+        playOnVideoExpandRef.current = false;
+        el.volume = 1;
+        safePlayElement(el, () => recordRecentOnceForSession(track.id, item.id));
+      }
     };
+
+    if (el.readyState >= 1) {
+      handleLoadedMetadata();
+      return undefined;
+    }
 
     el.addEventListener('loadedmetadata', handleLoadedMetadata);
     return () => {
@@ -769,12 +935,15 @@ export function AudioPlayer({
     };
   }, [
     isNativeAudio,
+    isExpanded,
     mediaUrl,
+    playbackSignature,
     track,
     item,
     playback?.startPositionSeconds,
     getActiveMediaElement,
     recordRecentOnceForSession,
+    safePlayElement,
   ]);
 
   const seekToPosition = useCallback(
@@ -786,6 +955,10 @@ export function AudioPlayer({
           : Math.max(0, targetSeconds);
       setCurrentTime(clamped);
       lastPosRef.current = clamped;
+      if (maxDur <= 0 || clamped < maxDur - 0.5) {
+        hasEndedRef.current = false;
+        setHasEnded(false);
+      }
 
       if (isNativeAudio) {
         void NativeAudioPlayer.seekTo({ positionSeconds: clamped })
@@ -803,20 +976,42 @@ export function AudioPlayer({
       if (!el) return;
       el.currentTime = clamped;
       if (resumeIfPaused && el.paused) {
-        void el.play().catch(() => setIsPlaying(false));
+        safePlayElement(el);
       }
     },
-    [duration, track?.durationSeconds, isNativeAudio, getActiveMediaElement],
+    [duration, track?.durationSeconds, isNativeAudio, getActiveMediaElement, safePlayElement],
   );
 
   const retryPlayback = useCallback(() => {
+    isClosingRef.current = false;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    initialAutoPlayedKeyRef.current = null;
+    playOnVideoExpandRef.current = false;
     setErrorMsg(null);
     loadedSignatureRef.current = null;
     setRetryCounter((c) => c + 1);
   }, []);
 
+  const handleReplay = useCallback(() => {
+    if (!track || !item) return;
+    resetPlaythroughSession(track.id);
+    lastResumeSavedRef.current = 0;
+    lastPosRef.current = 0;
+    hasEndedRef.current = false;
+    setHasEnded(false);
+    seekToPosition(0, true);
+    recordRecentOnceForSession(track.id, item.id);
+  }, [track, item, resetPlaythroughSession, seekToPosition, recordRecentOnceForSession]);
+
   const togglePlayPause = useCallback(() => {
     if (isNativeAudio) {
+      if (isLoading) {
+        if (isPlaying) {
+          void NativeAudioPlayer.pause().catch(() => {});
+        }
+        return;
+      }
       if (isPlaying) {
         void NativeAudioPlayer.pause().catch(() => {});
       } else if (errorMsg || !nativeReadyRef.current) {
@@ -829,14 +1024,36 @@ export function AudioPlayer({
       return;
     }
 
+    if (isLoading) return;
+    if (isVideo && !isExpanded) {
+      playOnVideoExpandRef.current = true;
+      setIsExpanded(true);
+      return;
+    }
+    if (hasEndedRef.current) {
+      handleReplay();
+      return;
+    }
     const el = getActiveMediaElement();
     if (!el) return;
     if (el.paused) {
-      void el.play().catch(() => setIsPlaying(false));
+      safePlayElement(el);
     } else {
       el.pause();
     }
-  }, [isNativeAudio, isPlaying, errorMsg, retryPlayback, getActiveMediaElement]);
+  }, [
+    isNativeAudio,
+    isVideo,
+    isExpanded,
+    setIsExpanded,
+    isLoading,
+    isPlaying,
+    errorMsg,
+    retryPlayback,
+    handleReplay,
+    getActiveMediaElement,
+    safePlayElement,
+  ]);
 
   const seekBy = useCallback(
     (deltaSeconds: number) => {
@@ -849,6 +1066,10 @@ export function AudioPlayer({
   );
 
   const handleClosePlayer = useCallback(() => {
+    isClosingRef.current = true;
+    loadTokenRef.current += 1;
+    mediaUrlRef.current = null;
+
     if (track && item && lastPosRef.current > 0) {
       onSaveResume(
         track.id,
@@ -867,9 +1088,11 @@ export function AudioPlayer({
         });
     } else {
       getActiveMediaElement()?.pause();
+      setMediaUrl(null);
     }
 
     setIsPlaying(false);
+    setIsLoading(false);
     onClose();
   }, [track, item, isNativeAudio, getActiveMediaElement, onSaveResume, onClose]);
 
@@ -885,7 +1108,7 @@ export function AudioPlayer({
       },
       {
         onPlay: () => {
-          void audioRef.current?.play();
+          safePlayElement(audioRef.current);
         },
         onPause: () => {
           audioRef.current?.pause();
@@ -909,6 +1132,7 @@ export function AudioPlayer({
     seekBy,
     onSelectTrack,
     handleClosePlayer,
+    safePlayElement,
   ]);
 
   // Track initial timer length for proportional Web fade-out when timer < 10s
@@ -1048,6 +1272,37 @@ export function AudioPlayer({
     }
   };
 
+  const handleToggleFullscreen = async () => {
+    const container = videoContainerRef.current;
+    const videoEl = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (!container && !videoEl) return;
+
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+        return;
+      }
+      if (container && typeof container.requestFullscreen === 'function') {
+        await container.requestFullscreen();
+        setIsFullscreen(true);
+        return;
+      }
+      if (videoEl && typeof videoEl.requestFullscreen === 'function') {
+        await videoEl.requestFullscreen();
+        setIsFullscreen(true);
+        return;
+      }
+      if (videoEl && typeof videoEl.webkitEnterFullscreen === 'function') {
+        videoEl.webkitEnterFullscreen();
+      }
+    } catch {
+      // Fullscreen unavailable in this WebView; ignore safely
+    }
+  };
+
   const progressPercent =
     duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const activeModeMeta =
@@ -1081,6 +1336,8 @@ export function AudioPlayer({
           ref={audioRef}
           src={mediaUrl ?? undefined}
           onPlay={() => {
+            hasEndedRef.current = false;
+            setHasEnded(false);
             setIsPlaying(true);
             setErrorMsg(null);
             recordRecentOnceForSession(track.id, item.id);
@@ -1089,6 +1346,7 @@ export function AudioPlayer({
           onTimeUpdate={(e) => handleWebTimeUpdate(e.currentTarget)}
           onEnded={handleTrackEnded}
           onError={() => {
+            if (!mediaUrl || !mediaUrlRef.current || isClosingRef.current) return;
             setIsPlaying(false);
             setErrorMsg(
               'Stream unavailable. Try signing in with Google or playing an offline copy.',
@@ -1230,7 +1488,13 @@ export function AudioPlayer({
           <div className="flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setIsExpanded(false)}
+              onClick={() => {
+                if (isVideo) {
+                  videoRef.current?.pause();
+                  setIsPlaying(false);
+                }
+                setIsExpanded(false);
+              }}
               aria-label="Minimize player"
               className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-2xl ${
                 playerNightMode
@@ -1296,32 +1560,81 @@ export function AudioPlayer({
           </div>
 
           {/* Centerpiece: Scrollable cleanly without overlapping headers or controls */}
-          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-2">
-            <div className="my-auto flex flex-col items-center py-2 w-full max-w-lg mx-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-2 flex flex-col">
+            <div className="my-auto flex flex-col items-center py-2 w-full max-w-2xl mx-auto">
               {isVideo ? (
-                <div className="w-full max-w-2xl rounded-3xl overflow-hidden bg-black shadow-xl">
-                  <video
-                    ref={videoRef}
-                    src={mediaUrl ?? undefined}
-                    controls
-                    playsInline
-                    className="w-full max-h-[36dvh] object-contain"
-                    onPlay={() => {
-                      setIsPlaying(true);
-                      setErrorMsg(null);
-                      recordRecentOnceForSession(track.id, item.id);
-                    }}
-                    onPause={() => setIsPlaying(false)}
-                    onTimeUpdate={(e) => handleWebTimeUpdate(e.currentTarget)}
-                    onEnded={handleTrackEnded}
-                    onError={() => {
-                      setIsPlaying(false);
-                      setErrorMsg(
-                        'Video playback failed. Try saving offline or check your connection.',
-                      );
-                    }}
-                  />
-                </div>
+                isLoading ? (
+                  <div className="w-full max-w-2xl aspect-video max-h-[46dvh] rounded-3xl overflow-hidden bg-slate-900/95 border border-slate-700/80 shadow-xl flex flex-col items-center justify-center p-6 text-center text-slate-100">
+                    <Loader2
+                      className="w-8 h-8 animate-spin text-brand-orange mb-3"
+                      aria-hidden="true"
+                    />
+                    <p className="text-sm font-semibold">
+                      Downloading video... {videoDownloadPercent}%
+                    </p>
+                    <div className="mt-3 w-full max-w-xs h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-brand-orange transition-all duration-200"
+                        style={{ width: `${Math.max(4, videoDownloadPercent)}%` }}
+                      />
+                    </div>
+                    <p className="mt-2 text-xs text-slate-400">
+                      Caching full video for smooth offline-ready playback
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    ref={videoContainerRef}
+                    className={`overflow-hidden bg-black shadow-xl relative flex items-center justify-center ${
+                      isFullscreen
+                        ? 'w-screen h-screen max-w-none max-h-none rounded-none'
+                        : 'w-full max-w-2xl aspect-video max-h-[46dvh] rounded-3xl'
+                    }`}
+                  >
+                    <video
+                      ref={videoRef}
+                      src={mediaUrl ?? undefined}
+                      playsInline
+                      muted={isMuted}
+                      onClick={() => {
+                        if (hasEnded) {
+                          handleReplay();
+                        } else {
+                          togglePlayPause();
+                        }
+                      }}
+                      className="w-full h-full object-contain cursor-pointer"
+                      onPlay={() => {
+                        hasEndedRef.current = false;
+                        setHasEnded(false);
+                        setIsPlaying(true);
+                        setErrorMsg(null);
+                        recordRecentOnceForSession(track.id, item.id);
+                      }}
+                      onPause={() => setIsPlaying(false)}
+                      onTimeUpdate={(e) => handleWebTimeUpdate(e.currentTarget)}
+                      onEnded={handleTrackEnded}
+                      onError={() => {
+                        if (!mediaUrl || !mediaUrlRef.current || isClosingRef.current) return;
+                        setIsPlaying(false);
+                        setErrorMsg(
+                          'Video playback failed. Try saving offline or check your connection.',
+                        );
+                      }}
+                    />
+                    {!isPlaying && mediaUrl && !errorMsg && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+                        <div className="w-14 h-14 rounded-full bg-black/65 text-white flex items-center justify-center shadow-lg backdrop-blur-sm">
+                          {hasEnded ? (
+                            <RotateCcw className="w-6 h-6" aria-hidden="true" />
+                          ) : (
+                            <Play className="w-6 h-6 fill-current ml-0.5" aria-hidden="true" />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
               ) : (
                 <BreathingOrb
                   isPlaying={isPlaying}
@@ -1768,66 +2081,186 @@ export function AudioPlayer({
             </div>
 
             {/* Transport Buttons */}
-            <div className="flex items-center justify-center gap-3 sm:gap-5">
-              <button
-                type="button"
-                disabled={!prevTrack}
-                onClick={() => prevTrack && onSelectTrack(prevTrack, item)}
-                aria-label="Previous track"
-                className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
-              >
-                <SkipBack className="w-5 h-5" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => seekBy(-15)}
-                aria-label="Skip back 15 seconds"
-                className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
-              >
-                <RotateCcw className="w-5 h-5" aria-hidden="true" />
-                <span className="text-[10px] font-semibold mt-0.5">15s</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePlayPause}
-                disabled={isLoading}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-opacity"
-                style={{
-                  backgroundColor: playerNightMode ? '#6366F1' : item.colorPalette.primary,
-                }}
-              >
-                {isLoading ? (
-                  <Loader2 className="w-7 h-7 animate-spin" aria-hidden="true" />
-                ) : isPlaying ? (
-                  <Pause className="w-7 h-7 fill-current" aria-hidden="true" />
-                ) : (
-                  <Play className="w-7 h-7 fill-current ml-1" aria-hidden="true" />
+            {isVideo ? (
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+                {prevTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack(prevTrack, item)}
+                    aria-label="Previous video"
+                    className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
+                  >
+                    <SkipBack className="w-5 h-5" aria-hidden="true" />
+                  </button>
                 )}
-              </button>
 
-              <button
-                type="button"
-                onClick={() => seekBy(15)}
-                aria-label="Skip forward 15 seconds"
-                className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
-              >
-                <RotateCw className="w-5 h-5" aria-hidden="true" />
-                <span className="text-[10px] font-semibold mt-0.5">15s</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hasEnded && !isPlaying) {
+                      handleReplay();
+                    } else {
+                      togglePlayPause();
+                    }
+                  }}
+                  disabled={isLoading}
+                  aria-label={
+                    isPlaying ? 'Pause' : hasEnded ? 'Replay' : 'Continue'
+                  }
+                  className="min-h-[44px] px-5 py-2.5 rounded-full flex items-center justify-center gap-2 text-white text-sm font-semibold shadow-lg transition-opacity disabled:opacity-60"
+                  style={{
+                    backgroundColor: playerNightMode ? '#6366F1' : item.colorPalette.primary,
+                  }}
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                      <span>Loading...</span>
+                    </>
+                  ) : isPlaying ? (
+                    <>
+                      <Pause className="w-5 h-5 fill-current" aria-hidden="true" />
+                      <span>Pause</span>
+                    </>
+                  ) : hasEnded ? (
+                    <>
+                      <RotateCcw className="w-5 h-5" aria-hidden="true" />
+                      <span>Replay</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+                      <span>Continue</span>
+                    </>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                disabled={!nextTrack}
-                onClick={() => nextTrack && onSelectTrack(nextTrack, item)}
-                aria-label="Next track"
-                className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
-              >
-                <SkipForward className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={handleReplay}
+                  disabled={isLoading}
+                  aria-label="Replay video from beginning"
+                  className={`min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 ${
+                    playerNightMode
+                      ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                  <span>Replay</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsMuted((prev) => !prev)}
+                  aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                  aria-pressed={isMuted}
+                  className={`min-w-[44px] min-h-[44px] p-2.5 rounded-2xl border flex items-center justify-center transition-colors ${
+                    isMuted
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                      : playerNightMode
+                        ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {isMuted ? (
+                    <VolumeX className="w-5 h-5" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-5 h-5" aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFullscreen()}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  aria-pressed={isFullscreen}
+                  className={`min-w-[44px] min-h-[44px] p-2.5 rounded-2xl border flex items-center justify-center transition-colors ${
+                    playerNightMode
+                      ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-5 h-5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="w-5 h-5" aria-hidden="true" />
+                  )}
+                </button>
+
+                {nextTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack(nextTrack, item)}
+                    aria-label="Next video"
+                    className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
+                  >
+                    <SkipForward className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-3 sm:gap-5">
+                <button
+                  type="button"
+                  disabled={!prevTrack}
+                  onClick={() => prevTrack && onSelectTrack(prevTrack, item)}
+                  aria-label="Previous track"
+                  className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <SkipBack className="w-5 h-5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => seekBy(-15)}
+                  aria-label="Skip back 15 seconds"
+                  className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
+                >
+                  <RotateCcw className="w-5 h-5" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold mt-0.5">15s</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={togglePlayPause}
+                  disabled={isLoading}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  className="w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-opacity"
+                  style={{
+                    backgroundColor: playerNightMode ? '#6366F1' : item.colorPalette.primary,
+                  }}
+                >
+                  {isLoading ? (
+                    <Loader2 className="w-7 h-7 animate-spin" aria-hidden="true" />
+                  ) : isPlaying ? (
+                    <Pause className="w-7 h-7 fill-current" aria-hidden="true" />
+                  ) : (
+                    <Play className="w-7 h-7 fill-current ml-1" aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => seekBy(15)}
+                  aria-label="Skip forward 15 seconds"
+                  className="min-w-[44px] min-h-[44px] p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex flex-col items-center justify-center"
+                >
+                  <RotateCw className="w-5 h-5" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold mt-0.5">15s</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!nextTrack}
+                  onClick={() => nextTrack && onSelectTrack(nextTrack, item)}
+                  aria-label="Next track"
+                  className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/10 transition-colors flex items-center justify-center"
+                >
+                  <SkipForward className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {/* 4-Mode Playback Selector */}
             <div

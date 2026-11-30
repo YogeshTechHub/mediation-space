@@ -1,6 +1,8 @@
 // @vitest-environment node
-import { createElement } from 'react';
+import { act, createElement, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   catalog,
@@ -28,9 +30,16 @@ import {
 import {
   downloadTrackForOffline,
   getOfflineTrackRecord,
+  isTrackDownloaded,
   listOfflineTracks,
   reconcileOfflineIndex,
+  resolveNativePlaybackSource,
+  resolveVideoPlayableUrl,
 } from '../src/services/driveAudio';
+import {
+  getStoredDriveAccessToken,
+  setStoredDriveAccessToken,
+} from '../src/services/firebase';
 import { SleepPage } from '../src/pages/SleepPage';
 import { TodayPage } from '../src/pages/TodayPage';
 import { AudioPlayer } from '../src/components/AudioPlayer';
@@ -62,7 +71,7 @@ function createMockCacheStorage() {
     put: vi.fn(async (key: RequestInfo | URL, response: Response) => {
       cacheMap.set(String(key), response);
     }),
-    match: vi.fn(async (key: RequestInfo | URL) => cacheMap.get(String(key))),
+    match: vi.fn(async (key: RequestInfo | URL) => cacheMap.get(String(key))?.clone()),
     delete: vi.fn(async (key: RequestInfo | URL) => cacheMap.delete(String(key))),
   };
   return {
@@ -713,5 +722,317 @@ describe('Explore tags, counts & track search', () => {
     }
 
     expect(searchExploreTracks('   ', getExploreItems())).toEqual([]);
+  });
+});
+
+describe('Drive OAuth/HTML fallback & full-download video playback', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createMockLocalStorage());
+    const cacheStorage = createMockCacheStorage();
+    vi.stubGlobal('caches', cacheStorage.caches);
+    vi.stubGlobal('window', { caches: cacheStorage.caches });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('resolveNativePlaybackSource clears expired OAuth token on 401/403 and falls back to public/apiKey URL, while including fallbackUrl on OAuth success', async () => {
+    const track = catalog.sections.packs[0].tracks[0];
+
+    for (const statusCode of [401, 403] as const) {
+      setStoredDriveAccessToken('expired-oauth-token');
+      const fetchHeadFail = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('HEAD');
+        return new Response(null, { status: statusCode });
+      });
+      vi.stubGlobal('fetch', fetchHeadFail);
+
+      const res = await resolveNativePlaybackSource(track, 'expired-oauth-token');
+      expect(res.source).toBe('public');
+      expect(res.fallbackUrl).toBeTruthy();
+      expect(res.url).toBe(res.fallbackUrl);
+      expect(res.headers).toBeUndefined();
+      expect(getStoredDriveAccessToken()).toBeNull();
+    }
+
+    // When OAuth HEAD succeeds with audio content-type, source is 'oauth' AND fallbackUrl is included
+    setStoredDriveAccessToken('valid-oauth-token');
+    const fetchHeadOk = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 200,
+          headers: { 'content-type': 'audio/mpeg' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchHeadOk);
+
+    const okRes = await resolveNativePlaybackSource(track, 'valid-oauth-token');
+    expect(okRes.source).toBe('oauth');
+    expect(okRes.headers).toEqual({ Authorization: 'Bearer valid-oauth-token' });
+    expect(okRes.fallbackUrl).toBeTruthy();
+    expect(okRes.fallbackUrl).not.toBe(okRes.url);
+    expect(getStoredDriveAccessToken()).toBe('valid-oauth-token');
+  });
+
+  it('downloadTrackForOffline rejects text/html Drive interstitials and falls back to apiKey/public URL', async () => {
+    const track = catalog.sections.packs[0].tracks[2];
+    vi.stubEnv('VITE_GOOGLE_DRIVE_API_KEY', 'test-drive-api-key');
+    setStoredDriveAccessToken('token-with-html-interstitial');
+
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      // OAuth Drive v3 call (no &key=) returns an HTML interstitial page
+      if (url.includes('googleapis.com/drive/v3/files') && !url.includes('key=')) {
+        return new Response('<html><body>Quota or sign-in page</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
+      // API key fallback succeeds with real audio bytes
+      if (url.includes('key=test-drive-api-key')) {
+        return new Response(new Blob(['valid-mp3-bytes'], { type: 'audio/mpeg' }), {
+          status: 200,
+          headers: { 'content-type': 'audio/mpeg' },
+        });
+      }
+      return new Response('Unexpected', { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const downloaded = await downloadTrackForOffline(track, 'token-with-html-interstitial');
+    expect(downloaded.status).toBe('downloaded');
+    expect(requestedUrls).toHaveLength(2);
+    expect(requestedUrls[1]).toContain('key=test-drive-api-key');
+
+    // If every fallback returns text/html (or 401), error is thrown & OAuth token cleared
+    const trackFail = catalog.sections.packs[0].tracks[3];
+    vi.stubEnv('VITE_GOOGLE_DRIVE_API_KEY', '');
+    setStoredDriveAccessToken('bad-token');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('googleapis.com')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        return new Response('<html>Drive virus scan warning</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }),
+    );
+
+    await expect(downloadTrackForOffline(trackFail, 'bad-token')).rejects.toThrow(
+      /unexpected HTML response/i,
+    );
+    expect(getStoredDriveAccessToken()).toBeNull();
+    expect(getOfflineTrackRecord(trackFail.id)?.status).toBe('error');
+  });
+
+  it('resolveVideoPlayableUrl downloads full mp4 with progress before resolving a revocable blob URL', async () => {
+    const videoTrack = catalog.sections.animations[0].tracks[0];
+    expect(videoTrack.extension.toLowerCase()).toBe('mp4');
+
+    const chunk1 = new Uint8Array([1, 2, 3, 4]);
+    const chunk2 = new Uint8Array([5, 6, 7, 8]);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk1);
+        controller.enqueue(chunk2);
+        controller.close();
+      },
+    });
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'video/mp4',
+            'content-length': '8',
+          },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-animation-video');
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {});
+
+    const progressEvents: number[] = [];
+    const resolved = await resolveVideoPlayableUrl(videoTrack, null, (pct) => {
+      progressEvents.push(pct);
+    });
+
+    expect(await isTrackDownloaded(videoTrack.id)).toBe(true);
+    expect(progressEvents).toContain(50);
+    expect(progressEvents[progressEvents.length - 1]).toBe(100);
+    expect(resolved.source).toBe('offline');
+    expect(resolved.url).toBe('blob:mock-animation-video');
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+
+    resolved.revoke();
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:mock-animation-video');
+
+    // Second call uses offline cache without re-fetching
+    const cachedResolved = await resolveVideoPlayableUrl(videoTrack, null);
+    expect(cachedResolved.url).toBe('blob:mock-animation-video');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('AudioPlayer video mode renders centered video player, Pause/Continue/Replay controls, and suppresses error banner on AbortError or close', async () => {
+    const animItem = catalog.sections.animations[0];
+    const videoTrack = animItem.tracks[0];
+
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: 'http://localhost/',
+    });
+    const cacheStorage = createMockCacheStorage();
+    vi.stubGlobal('caches', cacheStorage.caches);
+    Object.defineProperty(dom.window, 'caches', {
+      value: cacheStorage.caches,
+      configurable: true,
+    });
+
+    const prevEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.window.document);
+    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
+    vi.stubGlobal('Event', dom.window.Event);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(new Blob(['mp4-video-data'], { type: 'video/mp4' }), {
+            status: 200,
+            headers: { 'content-type': 'video/mp4' },
+          }),
+      ),
+    );
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-video-player');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    // Simulate WebView AbortError when play() is interrupted
+    const playSpy = vi
+      .spyOn(dom.window.HTMLMediaElement.prototype, 'play')
+      .mockRejectedValue(new DOMException('Interrupted by pause', 'AbortError'));
+    const pauseSpy = vi
+      .spyOn(dom.window.HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+    const onClose = vi.fn();
+
+    function TestPlayerWrapper() {
+      const [expanded, setExpanded] = useState(true);
+      return createElement(AudioPlayer, {
+        playback: { track: videoTrack, item: animItem },
+        driveAccessToken: null,
+        completedTrackIds: [],
+        offlineMap: {},
+        defaultNightMode: false,
+        reducedMotion: false,
+        playbackMode: 'off',
+        onChangePlaybackMode: vi.fn(),
+        sleepTimerStopAtMs: null,
+        sleepTimerRemainingSeconds: null,
+        onClearSleepTimer: vi.fn(),
+        isExpanded: expanded,
+        onExpandedChange: setExpanded,
+        onClose,
+        onSelectTrack: vi.fn(),
+        onMarkComplete: vi.fn(),
+        onSaveResume: vi.fn(),
+        onDownloadTrack: vi.fn(async () => {}),
+        onRemoveTrackOffline: vi.fn(async () => {}),
+      });
+    }
+
+    try {
+      await act(async () => {
+        root.render(createElement(TestPlayerWrapper));
+      });
+
+      // Flush async resolveVideoPlayableUrl promises
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const videoEl = container.querySelector('video');
+      expect(videoEl).not.toBeNull();
+      expect(videoEl?.parentElement?.className).toContain('aspect-video');
+      expect(videoEl?.getAttribute('src')).toBe('blob:test-video-player');
+
+      // Trigger loadedmetadata -> safePlayElement rejects with AbortError -> must NOT show alert
+      await act(async () => {
+        videoEl!.dispatchEvent(new dom.window.Event('loadedmetadata'));
+        await Promise.resolve();
+      });
+      expect(playSpy).toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+
+      // Paused state renders Continue & dedicated Replay buttons
+      expect(container.querySelector('button[aria-label="Continue"]')).not.toBeNull();
+      expect(
+        container.querySelector('button[aria-label="Replay video from beginning"]'),
+      ).not.toBeNull();
+
+      // Playing state switches primary button to Pause
+      await act(async () => {
+        videoEl!.dispatchEvent(new dom.window.Event('play'));
+      });
+      expect(container.querySelector('button[aria-label="Pause"]')).not.toBeNull();
+
+      // Ended state switches primary button to Replay
+      await act(async () => {
+        videoEl!.dispatchEvent(new dom.window.Event('pause'));
+        videoEl!.dispatchEvent(new dom.window.Event('ended'));
+      });
+      expect(container.querySelector('button[aria-label="Replay"]')).not.toBeNull();
+
+      // Minimizing pauses video, shows mini-player, and Close player suppresses any error banner
+      const minimizeBtn = container.querySelector(
+        'button[aria-label="Minimize player"]',
+      ) as HTMLButtonElement | null;
+      expect(minimizeBtn).not.toBeNull();
+      await act(async () => {
+        minimizeBtn!.click();
+      });
+      expect(pauseSpy).toHaveBeenCalled();
+
+      const closeBtn = container.querySelector(
+        'button[aria-label="Close player"]',
+      ) as HTMLButtonElement | null;
+      expect(closeBtn).not.toBeNull();
+
+      await act(async () => {
+        closeBtn!.click();
+        videoEl!.dispatchEvent(new dom.window.Event('error'));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.window.close();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+        prevEnv;
+    }
   });
 });

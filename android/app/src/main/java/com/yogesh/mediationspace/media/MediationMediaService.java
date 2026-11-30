@@ -29,6 +29,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -42,6 +43,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.yogesh.mediationspace.MainActivity;
 import com.yogesh.mediationspace.R;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -111,6 +113,14 @@ public class MediationMediaService extends MediaSessionService {
     @Nullable private ServiceListener serviceListener;
     @Nullable private String currentTrackId;
     @Nullable private String currentPauseReason;
+    @Nullable private String currentUrl;
+    @Nullable private Map<String, String> currentHeaders;
+    @Nullable private String currentFallbackUrl;
+    @Nullable private MediaMetadata lastMetadata;
+    private boolean usedFallback = false;
+    private int transientRetryCount = 0;
+    private long lastKnownPositionMs = 0L;
+    private boolean isClosingOrSwitching = false;
 
     private boolean hasEmittedState = false;
     private boolean lastEmittedIsPlaying = false;
@@ -304,6 +314,7 @@ public class MediationMediaService extends MediaSessionService {
     public void playTrack(
         @NonNull String url,
         @Nullable Map<String, String> headers,
+        @Nullable String fallbackUrl,
         @Nullable String title,
         @Nullable String artist,
         @Nullable String album,
@@ -314,35 +325,35 @@ public class MediationMediaService extends MediaSessionService {
             return;
         }
 
-        currentTrackId = trackId;
-        currentPauseReason = null;
-        isDucked = false;
-
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000);
-        if (headers != null && !headers.isEmpty()) {
-            httpFactory.setDefaultRequestProperties(headers);
+        String trimmedFallback = fallbackUrl != null ? fallbackUrl.trim() : null;
+        if (trimmedFallback != null && (trimmedFallback.isEmpty() || trimmedFallback.equals(url))) {
+            trimmedFallback = null;
         }
 
-        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
         MediaMetadata metadata = new MediaMetadata.Builder()
             .setTitle(title != null ? title : "")
             .setArtist(artist != null ? artist : "")
             .setAlbumTitle(album != null ? album : "")
             .build();
-        MediaItem mediaItem = new MediaItem.Builder()
-            .setMediaId(trackId != null ? trackId : url)
-            .setUri(Uri.parse(url))
-            .setMediaMetadata(metadata)
-            .build();
-
-        MediaSource mediaSource = new DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem);
         long startPositionMs = startPositionSeconds > 0.0 ? Math.round(startPositionSeconds * 1000.0) : 0L;
 
+        currentTrackId = trackId;
+        currentPauseReason = null;
+        currentUrl = url;
+        currentHeaders = (headers != null && !headers.isEmpty()) ? new HashMap<>(headers) : null;
+        currentFallbackUrl = trimmedFallback;
+        lastMetadata = metadata;
+        usedFallback = false;
+        transientRetryCount = 0;
+        lastKnownPositionMs = startPositionMs;
+        isDucked = false;
+
+        MediaSource mediaSource = buildMediaSource(url, currentHeaders, trackId, metadata);
+
+        isClosingOrSwitching = true;
         exoPlayer.setMediaSource(mediaSource, startPositionMs);
         exoPlayer.prepare();
+        isClosingOrSwitching = false;
 
         // Check if an active sleep timer already expired while paused
         if (sleepTimerStopAtElapsedMs > 0L && sleepTimerStopAtElapsedMs <= SystemClock.elapsedRealtime()) {
@@ -364,6 +375,30 @@ public class MediationMediaService extends MediaSessionService {
         emitStateChangeIfChanged(true, currentTrackId, null);
     }
 
+    private MediaSource buildMediaSource(
+        @NonNull String url,
+        @Nullable Map<String, String> headers,
+        @Nullable String trackId,
+        @Nullable MediaMetadata metadata
+    ) {
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000);
+        if (headers != null && !headers.isEmpty()) {
+            httpFactory.setDefaultRequestProperties(headers);
+        }
+
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
+        MediaItem.Builder itemBuilder = new MediaItem.Builder()
+            .setMediaId(trackId != null ? trackId : url)
+            .setUri(Uri.parse(url));
+        if (metadata != null) {
+            itemBuilder.setMediaMetadata(metadata);
+        }
+        return new DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(itemBuilder.build());
+    }
+
     public void pauseFromUser() {
         pauseInternal("user");
     }
@@ -376,6 +411,7 @@ public class MediationMediaService extends MediaSessionService {
             expireSleepTimer(false);
         }
         if (exoPlayer.getPlaybackState() == Player.STATE_ENDED) {
+            lastKnownPositionMs = 0L;
             exoPlayer.seekTo(0L);
         }
         isDucked = false;
@@ -391,8 +427,12 @@ public class MediationMediaService extends MediaSessionService {
         currentPauseReason = null;
         registerNoisyReceiver();
         ContextCompat.startForegroundService(this, new Intent(this, MediationMediaService.class));
-        if (exoPlayer.getPlaybackState() == Player.STATE_IDLE) {
+        if (exoPlayer.getPlaybackState() == Player.STATE_IDLE && currentUrl != null && !currentUrl.isEmpty()) {
+            MediaSource rebuiltSource = buildMediaSource(currentUrl, currentHeaders, currentTrackId, lastMetadata);
+            isClosingOrSwitching = true;
+            exoPlayer.setMediaSource(rebuiltSource, Math.max(0L, lastKnownPositionMs));
             exoPlayer.prepare();
+            isClosingOrSwitching = false;
         }
         exoPlayer.play();
         startPositionUpdates();
@@ -400,6 +440,17 @@ public class MediationMediaService extends MediaSessionService {
     }
 
     public void stopAndClosePlayback(@NonNull String reason) {
+        isClosingOrSwitching = true;
+        currentTrackId = null;
+        currentPauseReason = reason;
+        currentUrl = null;
+        currentHeaders = null;
+        currentFallbackUrl = null;
+        lastMetadata = null;
+        usedFallback = false;
+        transientRetryCount = 0;
+        lastKnownPositionMs = 0L;
+
         clearSleepTimerInternal(false);
         stopPositionUpdates();
         unregisterNoisyReceiver();
@@ -411,9 +462,8 @@ public class MediationMediaService extends MediaSessionService {
             exoPlayer.clearMediaItems();
             exoPlayer.setVolume(1.0f);
         }
+        isClosingOrSwitching = false;
 
-        currentTrackId = null;
-        currentPauseReason = reason;
         emitStateChangeIfChanged(false, null, reason);
 
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -433,6 +483,7 @@ public class MediationMediaService extends MediaSessionService {
         if (rawDurationMs != C.TIME_UNSET && rawDurationMs > 0L) {
             targetMs = Math.min(targetMs, rawDurationMs);
         }
+        lastKnownPositionMs = targetMs;
         exoPlayer.seekTo(targetMs);
         emitTimeUpdate();
     }
@@ -487,7 +538,15 @@ public class MediationMediaService extends MediaSessionService {
         currentPauseReason = reason;
 
         if (exoPlayer != null) {
-            exoPlayer.pause();
+            if (exoPlayer.getPlaybackState() != Player.STATE_IDLE) {
+                long pos = exoPlayer.getCurrentPosition();
+                if (pos > 0L) {
+                    lastKnownPositionMs = pos;
+                }
+                exoPlayer.pause();
+            } else {
+                exoPlayer.setPlayWhenReady(false);
+            }
             applyEffectiveVolume();
         }
         emitStateChangeIfChanged(false, currentTrackId, reason);
@@ -687,7 +746,11 @@ public class MediationMediaService extends MediaSessionService {
         if (serviceListener == null || exoPlayer == null || currentTrackId == null) {
             return;
         }
-        double positionSeconds = Math.max(0.0, exoPlayer.getCurrentPosition() / 1000.0);
+        long currentPositionMs = exoPlayer.getCurrentPosition();
+        if (exoPlayer.getPlaybackState() != Player.STATE_IDLE && currentPositionMs >= 0L) {
+            lastKnownPositionMs = currentPositionMs;
+        }
+        double positionSeconds = Math.max(0.0, currentPositionMs / 1000.0);
         long rawDurationMs = exoPlayer.getDuration();
         double durationSeconds = (rawDurationMs != C.TIME_UNSET && rawDurationMs > 0L) ? (rawDurationMs / 1000.0) : 0.0;
         serviceListener.onTimeUpdate(positionSeconds, durationSeconds, currentTrackId);
@@ -727,6 +790,9 @@ public class MediationMediaService extends MediaSessionService {
                 emitStateChangeIfChanged(true, currentTrackId, null);
                 emitTimeUpdate();
             } else {
+                if (isClosingOrSwitching || exoPlayer.getPlayerError() != null) {
+                    return;
+                }
                 int state = exoPlayer.getPlaybackState();
                 if (exoPlayer.getPlayWhenReady() && state == Player.STATE_BUFFERING) {
                     return;
@@ -764,6 +830,30 @@ public class MediationMediaService extends MediaSessionService {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException error) {
+            if (isClosingOrSwitching || currentTrackId == null || exoPlayer == null) {
+                return;
+            }
+            long livePos = exoPlayer.getCurrentPosition();
+            long resumePos = Math.max(0L, livePos > 0L ? livePos : lastKnownPositionMs);
+            lastKnownPositionMs = resumePos;
+            boolean shouldResume = exoPlayer.getPlayWhenReady();
+
+            // Recover automatically via fallbackUrl (e.g. expired OAuth 401/403) without emitting onError
+            if (!usedFallback && currentFallbackUrl != null && !currentFallbackUrl.isEmpty()) {
+                usedFallback = true;
+                currentUrl = currentFallbackUrl;
+                currentHeaders = null;
+                recoverWithSource(currentFallbackUrl, null, resumePos, shouldResume);
+                return;
+            }
+
+            // Recover once from transient network / idle keep-alive socket drop
+            if (transientRetryCount < 1 && currentUrl != null && !currentUrl.isEmpty()) {
+                transientRetryCount++;
+                recoverWithSource(currentUrl, currentHeaders, resumePos, shouldResume);
+                return;
+            }
+
             stopPositionUpdates();
             unregisterNoisyReceiver();
             abandonAudioFocus();
@@ -771,11 +861,60 @@ public class MediationMediaService extends MediaSessionService {
             currentPauseReason = "user";
             emitStateChangeIfChanged(false, failedTrackId, "user");
             if (serviceListener != null) {
-                String msg = error.getMessage() != null ? error.getMessage() : "Playback error";
-                serviceListener.onError(msg, error.getErrorCodeName(), failedTrackId);
+                serviceListener.onError(formatActionableError(error), error.getErrorCodeName(), failedTrackId);
             }
         }
     };
+
+    private void recoverWithSource(
+        @NonNull String url,
+        @Nullable Map<String, String> headers,
+        long resumePos,
+        boolean shouldResume
+    ) {
+        MediaSource source = buildMediaSource(url, headers, currentTrackId, lastMetadata);
+        isClosingOrSwitching = true;
+        exoPlayer.setMediaSource(source, resumePos);
+        exoPlayer.prepare();
+        isClosingOrSwitching = false;
+        if (!shouldResume) {
+            exoPlayer.setPlayWhenReady(false);
+            return;
+        }
+        if (requestAudioFocus()) {
+            currentPauseReason = null;
+            registerNoisyReceiver();
+            ContextCompat.startForegroundService(this, new Intent(this, MediationMediaService.class));
+            exoPlayer.setPlayWhenReady(true);
+            startPositionUpdates();
+        } else {
+            currentPauseReason = "focus";
+            exoPlayer.setPlayWhenReady(false);
+            emitStateChangeIfChanged(false, currentTrackId, "focus");
+        }
+    }
+
+    private static String formatActionableError(@NonNull PlaybackException error) {
+        Throwable cause = error.getCause();
+        if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+            int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+            if (code == 401 || code == 403) {
+                return "Google Drive authorization expired or denied (HTTP " + code + "). Please sign in again or retry.";
+            }
+            if (code == 404) {
+                return "Audio track could not be found (HTTP 404).";
+            }
+            return "Audio stream returned HTTP " + code + ". Please retry.";
+        }
+        int errorCode = error.errorCode;
+        if (
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        ) {
+            return "Network connection lost while streaming audio. Check your connection and retry.";
+        }
+        return error.getMessage() != null ? error.getMessage() : "Playback error";
+    }
 
     private final class MediaSessionCallback implements MediaSession.Callback {
         @NonNull
