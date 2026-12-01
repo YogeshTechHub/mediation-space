@@ -151,10 +151,16 @@ function createPlaySessionId(trackId: string): string {
   return `ps_${trackId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function getNextPlaybackMode(current: PlaybackMode): PlaybackMode {
-  const idx = PLAYBACK_MODE_OPTIONS.findIndex((opt) => opt.mode === current);
-  const nextIdx = idx >= 0 ? (idx + 1) % PLAYBACK_MODE_OPTIONS.length : 0;
-  return PLAYBACK_MODE_OPTIONS[nextIdx].mode;
+function getNextPlaybackMode(
+  current: PlaybackMode,
+  excludeRepeatQueue = false,
+): PlaybackMode {
+  const options = excludeRepeatQueue
+    ? PLAYBACK_MODE_OPTIONS.filter((opt) => opt.mode !== 'repeat_queue')
+    : PLAYBACK_MODE_OPTIONS;
+  const idx = options.findIndex((opt) => opt.mode === current);
+  const nextIdx = idx >= 0 ? (idx + 1) % options.length : 0;
+  return options[nextIdx].mode;
 }
 
 function formatCountdown(totalSeconds: number): string {
@@ -440,9 +446,10 @@ export function AudioPlayer({
       onSaveResumeRef.current(activeTrack.id, activeItem.id, pos, dur);
     }
 
-    // Auto-mark complete at >= 90% once per playthrough session
+    // Auto-mark complete at >= 90% once per playthrough session (general library only; Vethathiri is an ongoing weekly practice)
     const sessionId = playSessionIdRef.current;
     if (
+      !isVethathiriItem(activeItem) &&
       dur > 0 &&
       pos / dur >= 0.9 &&
       sessionId &&
@@ -459,15 +466,18 @@ export function AudioPlayer({
     const activeItem = itemRef.current;
     if (!activeTrack || !activeItem) return;
 
+    const isVethathiriTrack = isVethathiriItem(activeItem);
     const dur = lastDurRef.current || activeTrack.durationSeconds || 60;
     const sessionId = playSessionIdRef.current;
-    if (sessionId && autoCompletedSessionRef.current !== sessionId) {
+    if (!isVethathiriTrack && sessionId && autoCompletedSessionRef.current !== sessionId) {
       autoCompletedSessionRef.current = sessionId;
       setCompletedThisPlaythrough(true);
       onMarkCompleteRef.current(activeTrack.id, activeItem.id, dur, sessionId);
     }
 
-    const mode = playbackModeRef.current;
+    const rawMode = playbackModeRef.current;
+    const mode: PlaybackMode =
+      isVethathiriTrack && rawMode === 'repeat_queue' ? 'off' : rawMode;
 
     if (
       mode === 'repeat_track' ||
@@ -1305,9 +1315,18 @@ export function AudioPlayer({
 
   const progressPercent =
     duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const visiblePlaybackModes = useMemo(
+    () =>
+      isVethathiri
+        ? PLAYBACK_MODE_OPTIONS.filter((opt) => opt.mode !== 'repeat_queue')
+        : PLAYBACK_MODE_OPTIONS,
+    [isVethathiri],
+  );
+  const effectivePlaybackMode: PlaybackMode =
+    isVethathiri && playbackMode === 'repeat_queue' ? 'off' : playbackMode;
   const activeModeMeta =
-    PLAYBACK_MODE_OPTIONS.find((opt) => opt.mode === playbackMode) ??
-    PLAYBACK_MODE_OPTIONS[0];
+    visiblePlaybackModes.find((opt) => opt.mode === effectivePlaybackMode) ??
+    visiblePlaybackModes[0];
   const hasSleepTimer =
     sleepTimerStopAtMs !== null && sleepTimerRemainingSeconds !== null;
   const stopClockLabel =
@@ -1418,12 +1437,16 @@ export function AudioPlayer({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => onChangePlaybackMode(getNextPlaybackMode(playbackMode))}
+                onClick={() =>
+                  onChangePlaybackMode(
+                    getNextPlaybackMode(effectivePlaybackMode, isVethathiri),
+                  )
+                }
                 aria-label={`Playback mode: ${activeModeMeta.label}. Tap to switch.`}
-                aria-pressed={playbackMode !== 'off'}
+                aria-pressed={effectivePlaybackMode !== 'off'}
                 title={`Playback mode: ${activeModeMeta.label}`}
                 className={`min-w-[44px] min-h-[44px] px-2 rounded-xl flex items-center justify-center gap-1 text-xs font-semibold transition-colors ${
-                  playbackMode !== 'off'
+                  effectivePlaybackMode !== 'off'
                     ? playerNightMode
                       ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
                       : 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30'
@@ -1432,7 +1455,7 @@ export function AudioPlayer({
                       : 'text-stone-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <PlaybackModeIcon mode={playbackMode} className="w-4 h-4" />
+                <PlaybackModeIcon mode={effectivePlaybackMode} className="w-4 h-4" />
               </button>
 
               <button
@@ -1683,7 +1706,7 @@ export function AudioPlayer({
                           : 'Streaming'}
                   </span>
 
-                  {isCompletedBefore && !completedThisPlaythrough && (
+                  {!isVethathiri && isCompletedBefore && !completedThisPlaythrough && (
                     <span
                       className={`px-2.5 py-1 rounded-full font-medium ${
                         playerNightMode
@@ -1695,7 +1718,7 @@ export function AudioPlayer({
                     </span>
                   )}
 
-                  {playbackMode !== 'off' && (
+                  {effectivePlaybackMode !== 'off' && (
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium ${
                         playerNightMode
@@ -1703,7 +1726,7 @@ export function AudioPlayer({
                           : 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
                       }`}
                     >
-                      <PlaybackModeIcon mode={playbackMode} className="w-3.5 h-3.5" />
+                      <PlaybackModeIcon mode={effectivePlaybackMode} className="w-3.5 h-3.5" />
                       {activeModeMeta.label}
                     </span>
                   )}
@@ -2262,18 +2285,18 @@ export function AudioPlayer({
               </div>
             )}
 
-            {/* 4-Mode Playback Selector */}
+            {/* Playback Mode Selector (excludes Repeat queue for Vethathiri) */}
             <div
               role="group"
               aria-label="Playback mode"
-              className={`grid grid-cols-4 gap-1 p-1 rounded-2xl border ${
+              className={`grid ${isVethathiri ? 'grid-cols-3' : 'grid-cols-4'} gap-1 p-1 rounded-2xl border ${
                 playerNightMode
                   ? 'bg-slate-900/90 border-slate-700'
                   : 'bg-white/80 dark:bg-slate-900/70 border-stone-200 dark:border-slate-700'
               }`}
             >
-              {PLAYBACK_MODE_OPTIONS.map((opt) => {
-                const selected = playbackMode === opt.mode;
+              {visiblePlaybackModes.map((opt) => {
+                const selected = effectivePlaybackMode === opt.mode;
                 return (
                   <button
                     key={opt.mode}
@@ -2387,37 +2410,39 @@ export function AudioPlayer({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  const sessionId =
-                    playSessionIdRef.current || createPlaySessionId(track.id);
-                  playSessionIdRef.current = sessionId;
-                  autoCompletedSessionRef.current = sessionId;
-                  setCompletedThisPlaythrough(true);
-                  onMarkComplete(
-                    track.id,
-                    item.id,
-                    duration || track.durationSeconds || 300,
-                    sessionId,
-                  );
-                }}
-                disabled={completedThisPlaythrough}
-                className={`flex-1 min-w-[130px] flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
-                  completedThisPlaythrough
-                    ? playerNightMode
-                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
-                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : playerNightMode
-                      ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
-                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {completedThisPlaythrough ? 'Completed Session' : 'Mark Complete'}
-                </span>
-              </button>
+              {!isVethathiri && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sessionId =
+                      playSessionIdRef.current || createPlaySessionId(track.id);
+                    playSessionIdRef.current = sessionId;
+                    autoCompletedSessionRef.current = sessionId;
+                    setCompletedThisPlaythrough(true);
+                    onMarkComplete(
+                      track.id,
+                      item.id,
+                      duration || track.durationSeconds || 300,
+                      sessionId,
+                    );
+                  }}
+                  disabled={completedThisPlaythrough}
+                  className={`flex-1 min-w-[130px] flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                    completedThisPlaythrough
+                      ? playerNightMode
+                        ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                        : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : playerNightMode
+                        ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {completedThisPlaythrough ? 'Completed Session' : 'Mark Complete'}
+                  </span>
+                </button>
+              )}
 
               {!playback.localObjectUrl && (
                 <button

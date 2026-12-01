@@ -42,6 +42,7 @@ import {
 } from '../src/services/firebase';
 import { SleepPage } from '../src/pages/SleepPage';
 import { TodayPage } from '../src/pages/TodayPage';
+import { VethathiriPage } from '../src/pages/VethathiriPage';
 import { AudioPlayer } from '../src/components/AudioPlayer';
 import type { CatalogSection } from '../src/types/catalog';
 
@@ -464,6 +465,9 @@ describe('Vethathiri separation, Body Relaxation, Start from beginning & Bookmar
     );
     expect(vethPlayerHtml).toContain('Start from beginning');
     expect(vethPlayerHtml).toContain('Timestamp Bookmarks');
+    expect(vethPlayerHtml).not.toContain('Mark Complete');
+    expect(vethPlayerHtml).not.toContain('Completed previously');
+    expect(vethPlayerHtml).not.toContain('Repeat queue');
 
     const generalPlayerHtml = renderToStaticMarkup(
       createElement(AudioPlayer, {
@@ -474,8 +478,43 @@ describe('Vethathiri separation, Body Relaxation, Start from beginning & Bookmar
         },
       }),
     );
+    expect(generalPlayerHtml).toContain('Mark Complete');
+    expect(generalPlayerHtml).toContain('Repeat queue');
     expect(generalPlayerHtml).not.toContain('Start from beginning');
     expect(generalPlayerHtml).not.toContain('Timestamp Bookmarks');
+
+    // VethathiriPage places the 3 SKY boxes above SKY Audio Library, removes completion badges, and renders the background sketch only on VethathiriPage
+    const vethPageHtml = renderToStaticMarkup(
+      createElement(VethathiriPage, {
+        completedTrackIds: [vethTrack.id],
+        offlineMap: {},
+        vethathiriState: reloadedAfterDelete.vethathiri,
+        onPlayTrack: vi.fn(),
+        onDownloadTrack: vi.fn(async () => {}),
+        onRemoveTrackOffline: vi.fn(async () => {}),
+      }),
+    );
+    expect(vethPageHtml.indexOf('SKY Favourites')).toBeGreaterThan(-1);
+    expect(vethPageHtml.indexOf('SKY Recently Played')).toBeGreaterThan(-1);
+    expect(vethPageHtml.indexOf('Weekly SKY Schedule')).toBeGreaterThan(-1);
+    expect(vethPageHtml.indexOf('SKY Audio Library')).toBeGreaterThan(
+      vethPageHtml.indexOf('Weekly SKY Schedule'),
+    );
+    expect(vethPageHtml).not.toContain('1/12 completed');
+    expect(vethPageHtml).toContain('vethathiri-sketch');
+
+    const sleepHtml = renderToStaticMarkup(
+      createElement(SleepPage, {
+        completedTrackIds: [],
+        offlineMap: {},
+        sleepTimerMinutes: null,
+        nightMode: true,
+        onSetSleepTimer: vi.fn(),
+        onPlayTrack: vi.fn(),
+        onOpenPack: vi.fn(),
+      }),
+    );
+    expect(sleepHtml).not.toContain('vethathiri-sketch');
   });
 });
 

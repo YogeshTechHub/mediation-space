@@ -3,7 +3,6 @@ import {
   BookOpen,
   Calendar,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -18,6 +17,7 @@ import {
   RotateCcw,
   UserCheck,
 } from 'lucide-react';
+import vethathiriSketch from '../assets/vethathiri-sketch.png';
 import type {
   CatalogItem,
   CatalogTrack,
@@ -30,7 +30,6 @@ import {
   catalog,
   formatBytes,
   formatTime,
-  getPackProgress,
   getTrackDisplayTitle,
 } from '../data/catalog';
 import { useTimeWindow } from '../hooks/useTimeWindow';
@@ -161,7 +160,7 @@ function getTrackBadgeLabel(track: CatalogTrack): string {
 }
 
 export function VethathiriPage({
-  completedTrackIds,
+  completedTrackIds: _completedTrackIds,
   currentTrackId,
   offlineMap,
   onPlayTrack,
@@ -193,16 +192,6 @@ export function VethathiriPage({
     }
     return map;
   }, [tracks]);
-
-  const effectiveCompletedIds = useMemo(
-    () => vethathiriState?.completedTrackIds ?? completedTrackIds,
-    [vethathiriState?.completedTrackIds, completedTrackIds],
-  );
-
-  const completedSet = useMemo(
-    () => new Set(effectiveCompletedIds),
-    [effectiveCompletedIds],
-  );
 
   const resumePositions = vethathiriState?.resumePositions ?? {};
 
@@ -266,10 +255,6 @@ export function VethathiriPage({
     () => tracks.filter((t) => offlineMap[t.id]?.status === 'downloaded').length,
     [tracks, offlineMap],
   );
-
-  const progress = vethathiriItem
-    ? getPackProgress(vethathiriItem, effectiveCompletedIds)
-    : { completed: 0, total: 0, percent: 0 };
 
   const nowContext = useMemo(() => {
     const dayIndex = now.getDay();
@@ -493,178 +478,404 @@ export function VethathiriPage({
   };
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Page Header */}
-      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            Vethathiri Maharishi Meditation
-          </h1>
-          <p className="text-xs text-stone-500 dark:text-slate-400 mt-0.5">
-            Isolated SKY Yoga sanctuary · progress &amp; bookmarks stay separate
-          </p>
-        </div>
+    <div className="relative space-y-6 pb-10">
+      {/* Subtle transparent Vethathiri sketch watermark (Vethathiri section only) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none fixed inset-0 md:left-64 z-0 overflow-hidden flex items-center justify-center"
+      >
+        <img
+          src={vethathiriSketch}
+          alt=""
+          className="w-[min(86vw,520px)] max-h-[75dvh] object-contain opacity-[0.09] dark:opacity-[0.13] dark:brightness-150"
+        />
+      </div>
 
-        <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 shadow-sm text-xs font-semibold self-start sm:self-auto shrink-0">
-          <CheckCircle2 className="w-4 h-4 text-emerald-500" aria-hidden="true" />
-          <span>
-            {progress.completed}/{progress.total} completed
-          </span>
-        </div>
-      </header>
+      <div className="relative z-10 space-y-6">
+        {/* Page Header */}
+        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+              Vethathiri Maharishi Meditation
+            </h1>
+            <p className="text-xs text-stone-500 dark:text-slate-400 mt-0.5">
+              Weekly SKY Yoga practice sanctuary · bookmarks &amp; progress stay separate
+            </p>
+          </div>
+        </header>
 
-      {/* Compact Continue Listening Card */}
-      {continueListening && (
-        <section
-          aria-label="Continue Listening"
-          className="rounded-2xl bg-white dark:bg-brand-twilight border border-amber-500/35 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        >
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                Continue Listening
-              </span>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 dark:text-slate-300">
-                <Clock className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                {formatTime(continueListening.progress.positionSeconds)}
-                {continueListening.track.durationSeconds
-                  ? ` / ${formatTime(continueListening.track.durationSeconds)}`
-                  : ''}
+        {/* Compact Continue Listening Card */}
+        {continueListening && (
+          <section
+            aria-label="Continue Listening"
+            className="rounded-2xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-amber-500/35 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  Continue Listening
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 dark:text-slate-300">
+                  <Clock className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                  {formatTime(continueListening.progress.positionSeconds)}
+                  {continueListening.track.durationSeconds
+                    ? ` / ${formatTime(continueListening.track.durationSeconds)}`
+                    : ''}
+                </span>
+              </div>
+              <p className="text-sm sm:text-base font-bold truncate">
+                {getTrackDisplayTitle(continueListening.track)}
+              </p>
+              {continueListening.track.tamilTitle && (
+                <p lang="ta" className="text-xs text-amber-700 dark:text-amber-300/90 truncate">
+                  {continueListening.track.tamilTitle}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onPlayTrack(continueListening.track, vethathiriItem)}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm shrink-0 transition-colors"
+            >
+              <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+              <span>Resume</span>
+            </button>
+          </section>
+        )}
+
+        {/* Top 3 SKY Boxes: SKY Favourites, SKY Recently Played & Weekly SKY Schedule */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section
+            aria-label="Vethathiri Favourites"
+            className="rounded-2xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
+                <Heart className="w-4 h-4 text-rose-500" aria-hidden="true" />
+                <span>SKY Favourites</span>
+              </h2>
+              <span className="text-xs text-stone-500 dark:text-slate-400">
+                {favouriteTracks.length}
               </span>
             </div>
-            <p className="text-sm sm:text-base font-bold truncate">
-              {getTrackDisplayTitle(continueListening.track)}
-            </p>
-            {continueListening.track.tamilTitle && (
-              <p lang="ta" className="text-xs text-amber-700 dark:text-amber-300/90 truncate">
-                {continueListening.track.tamilTitle}
+
+            {favouriteTracks.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-slate-400">
+                Tap the heart icon on any Vethathiri track to pin it here.
               </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {favouriteTracks.map((track) => (
+                  <div
+                    key={track.id}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 pl-3 pr-1.5 py-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track, vethathiriItem)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-left hover:text-amber-700 dark:hover:text-amber-300"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
+                      <span className="truncate max-w-[180px]">
+                        {getTrackDisplayTitle(track)}
+                      </span>
+                    </button>
+                    {onToggleFavourite && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavourite(track.id)}
+                        aria-label={`Remove ${getTrackDisplayTitle(track)} from Vethathiri favourites`}
+                        aria-pressed={true}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                      >
+                        <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
-          </div>
+          </section>
 
-          <button
-            type="button"
-            onClick={() => onPlayTrack(continueListening.track, vethathiriItem)}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm shrink-0 transition-colors"
+          <section
+            aria-label="Vethathiri Recently Played"
+            className="rounded-2xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
           >
-            <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-            <span>Resume</span>
-          </button>
-        </section>
-      )}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
+                <History className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                <span>SKY Recently Played</span>
+              </h2>
+              <span className="text-xs text-stone-500 dark:text-slate-400">
+                {recentTracksList.length}
+              </span>
+            </div>
 
-      {/* SKY Audio Library (near the TOP of the page, Body Relaxation first) */}
-      <section aria-label="SKY Audio Library" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold tracking-tight">
-              SKY Audio Library ({filteredTracks.length})
-            </h2>
-            <p className="text-xs text-stone-500 dark:text-slate-400">
-              Tap Play to begin, or open Practice details below each track
-            </p>
-          </div>
-
-          {/* Filter Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            {filterChips.map((chip) => {
-              const active = activeFilter === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setActiveFilter(chip.id)}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : 'bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:bg-stone-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {chip.label}
-                  {typeof chip.count === 'number' ? ` (${chip.count})` : ''}
-                </button>
-              );
-            })}
-          </div>
+            {recentTracksList.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-slate-400">
+                Your recent Vethathiri sessions will appear here for quick replay.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {recentTracksList.slice(0, 6).map(({ track }) => {
+                  const pos = resumePositions[track.id];
+                  const showResumeTime =
+                    Boolean(pos) && !pos.completed && pos.positionSeconds > 0;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => onPlayTrack(track, vethathiriItem)}
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 px-3 py-2 text-xs font-semibold hover:border-amber-500/50 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
+                      <span className="truncate max-w-[170px]">
+                        {getTrackDisplayTitle(track)}
+                      </span>
+                      {showResumeTime && (
+                        <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                          {formatTime(pos.positionSeconds)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
 
-        {filteredTracks.length === 0 ? (
-          <div className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-8 text-center">
-            <Download className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-80" aria-hidden="true" />
-            <h3 className="text-base font-bold">No downloaded SKY tracks yet</h3>
-            <p className="text-xs text-stone-500 dark:text-slate-400 mt-1">
-              Tap Download on any meditation row to cache it for offline practice.
+        {/* Weekly SKY Schedule & Practice Guidance */}
+        <section
+          aria-label="Weekly SKY Schedule and Practice Guidance"
+          className="rounded-3xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  {nowContext.timeWindowLabel}
+                </span>
+                {nowContext.lunar.label && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                    <MoonStar className="w-3.5 h-3.5" aria-hidden="true" />
+                    {nowContext.lunar.label}
+                  </span>
+                )}
+              </div>
+
+              {nowContext.recommendedTrack && (
+                <>
+                  <h2 className="text-lg sm:text-xl font-bold tracking-tight">
+                    {getTrackDisplayTitle(nowContext.recommendedTrack)}
+                    {nowContext.recommendedTrack.tamilTitle ? (
+                      <span className="ml-2 text-sm font-medium text-stone-500 dark:text-slate-400">
+                        ({nowContext.recommendedTrack.tamilTitle})
+                      </span>
+                    ) : null}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-stone-600 dark:text-slate-400 max-w-2xl">
+                    {nowContext.reason}
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {nowContext.recommendedTrack && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPlayTrack(nowContext.recommendedTrack!, vethathiriItem, {
+                      nightMode: nowContext.recommendedTrack?.isPriorityPick,
+                    })
+                  }
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm transition-colors"
+                >
+                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                  <span>
+                    Play{' '}
+                    {nowContext.recommendedTrack.durationSeconds
+                      ? `(${formatTime(nowContext.recommendedTrack.durationSeconds)})`
+                      : 'Now'}
+                  </span>
+                </button>
+              )}
+
+              {nowContext.secondaryTrack && nowContext.secondaryLabel && (
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(nowContext.secondaryTrack!, vethathiriItem)}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-brand-sand dark:bg-slate-800 border border-stone-200/80 dark:border-slate-700 text-xs font-semibold text-stone-700 dark:text-slate-200 hover:bg-stone-100 dark:hover:bg-slate-700 transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current text-amber-600" aria-hidden="true" />
+                  <span>{nowContext.secondaryLabel}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Sun–Sat Weekly WCSC Schedule Strip */}
+          <div className="border-t border-stone-200/70 pt-4 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-slate-300">
+                Weekly SKY Schedule · Select a day
+              </p>
+              <span className="text-[11px] text-stone-500 dark:text-slate-400">
+                Pournami &amp; Amavasya: Panchabootha Navagraha
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+              {WEEKLY_SKY_SCHEDULE.map((entry) => {
+                const isToday = entry.dayIndex === nowContext.dayIndex;
+                return (
+                  <button
+                    key={entry.shortDay}
+                    type="button"
+                    onClick={() => handleSelectScheduleDay(entry)}
+                    className={`min-h-[44px] text-left p-2.5 rounded-2xl border transition-colors ${
+                      isToday
+                        ? 'border-amber-500 bg-amber-500/12 dark:bg-amber-500/20 shadow-sm'
+                        : 'border-stone-200/80 dark:border-slate-800 bg-brand-sand/60 dark:bg-slate-900/50 hover:border-amber-400/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[11px] font-bold uppercase tracking-wider ${
+                          isToday
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-stone-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {entry.shortDay}
+                      </span>
+                      {isToday && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-600 text-white">
+                          Today
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-semibold mt-1 truncate">
+                      {entry.shortTrackName}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-xs text-stone-500 dark:text-slate-400">
+              Practice guidance: Best practiced on an empty or light stomach (2–3 hrs after a heavy meal). Use timestamps in the player to bookmark meditation transitions.
             </p>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredTracks.map((track) => {
-              const isCompleted = completedSet.has(track.id);
-              const isCurrent = currentTrackId === track.id;
-              const isHighlighted = highlightedTrackId === track.id;
-              const isLyricsExpanded = Boolean(expandedLyricsIds[track.id]);
-              const isPriority = Boolean(track.isPriorityPick || track.order === 1);
-              const isFavourite = favouriteSet.has(track.id);
-              const trackResume = resumePositions[track.id];
-              const hasUnfinishedResume =
-                Boolean(trackResume) &&
-                !trackResume.completed &&
-                trackResume.positionSeconds > 0;
+        </section>
 
-              return (
-                <article
-                  key={track.id}
-                  id={`vethathiri-track-${track.id}`}
-                  className={`rounded-2xl p-4 border transition-colors ${
-                    isCurrent
-                      ? 'border-amber-500 bg-amber-500/10 dark:bg-amber-500/15 shadow-sm'
-                      : isHighlighted
-                        ? 'border-violet-500 bg-violet-500/5 dark:bg-violet-500/10 shadow-sm'
-                        : isPriority
-                          ? 'border-teal-500/50 bg-teal-50/70 dark:bg-teal-950/30 shadow-sm'
-                          : 'border-stone-200/80 dark:border-slate-800 bg-white dark:bg-brand-twilight shadow-sm'
-                  }`}
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-                    <div className="space-y-1.5 flex-1 min-w-0">
-                      {/* Compact metadata row */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                            isPriority
-                              ? 'bg-teal-600 text-white'
-                              : 'bg-teal-500/10 text-teal-800 dark:text-teal-300'
-                          }`}
-                        >
-                          {getTrackBadgeLabel(track)}
-                        </span>
+        {/* SKY Audio Library (Body Relaxation first) */}
+        <section aria-label="SKY Audio Library" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold tracking-tight">
+                SKY Audio Library ({filteredTracks.length})
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-slate-400">
+                Tap Play to begin, or open Practice details below each track
+              </p>
+            </div>
 
-                        {track.level && (
-                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300">
-                            {track.level}
+            {/* Filter Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {filterChips.map((chip) => {
+                const active = activeFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setActiveFilter(chip.id)}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'bg-white/90 dark:bg-brand-twilight/90 border border-stone-200/80 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:bg-stone-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {chip.label}
+                    {typeof chip.count === 'number' ? ` (${chip.count})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredTracks.length === 0 ? (
+            <div className="rounded-3xl bg-white/90 dark:bg-brand-twilight/90 border border-stone-200/80 dark:border-slate-800 p-8 text-center">
+              <Download className="w-8 h-8 text-amber-600 mx-auto mb-2 opacity-80" aria-hidden="true" />
+              <h3 className="text-base font-bold">No downloaded SKY tracks yet</h3>
+              <p className="text-xs text-stone-500 dark:text-slate-400 mt-1">
+                Tap Download on any meditation row to cache it for offline practice.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredTracks.map((track) => {
+                const isCurrent = currentTrackId === track.id;
+                const isHighlighted = highlightedTrackId === track.id;
+                const isLyricsExpanded = Boolean(expandedLyricsIds[track.id]);
+                const isPriority = Boolean(track.isPriorityPick || track.order === 1);
+                const isFavourite = favouriteSet.has(track.id);
+                const trackResume = resumePositions[track.id];
+                const hasUnfinishedResume =
+                  Boolean(trackResume) &&
+                  !trackResume.completed &&
+                  trackResume.positionSeconds > 0;
+
+                return (
+                  <article
+                    key={track.id}
+                    id={`vethathiri-track-${track.id}`}
+                    className={`rounded-2xl p-4 border transition-colors backdrop-blur-[1px] ${
+                      isCurrent
+                        ? 'border-amber-500 bg-amber-500/10 dark:bg-amber-500/15 shadow-sm'
+                        : isHighlighted
+                          ? 'border-violet-500 bg-violet-500/5 dark:bg-violet-500/10 shadow-sm'
+                          : isPriority
+                            ? 'border-teal-500/50 bg-teal-50/85 dark:bg-teal-950/40 shadow-sm'
+                            : 'border-stone-200/80 dark:border-slate-800 bg-white/90 dark:bg-brand-twilight/90 shadow-sm'
+                    }`}
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        {/* Compact metadata row */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                              isPriority
+                                ? 'bg-teal-600 text-white'
+                                : 'bg-teal-500/10 text-teal-800 dark:text-teal-300'
+                            }`}
+                          >
+                            {getTrackBadgeLabel(track)}
                           </span>
-                        )}
 
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 dark:text-slate-400">
-                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                          {track.durationSeconds ? formatTime(track.durationSeconds) : '—'}
-                          {track.sizeBytes ? ` · ${formatBytes(track.sizeBytes)}` : ''}
-                        </span>
+                          {track.level && (
+                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300">
+                              {track.level}
+                            </span>
+                          )}
 
-                        {hasUnfinishedResume && (
-                          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                            Paused at {formatTime(trackResume.positionSeconds)}
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 dark:text-slate-400">
+                            <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                            {track.durationSeconds ? formatTime(track.durationSeconds) : '—'}
+                            {track.sizeBytes ? ` · ${formatBytes(track.sizeBytes)}` : ''}
                           </span>
-                        )}
 
-                        {isCompleted && (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Completed
-                          </span>
-                        )}
-                      </div>
+                          {hasUnfinishedResume && (
+                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              Paused at {formatTime(trackResume.positionSeconds)}
+                            </span>
+                          )}
+                        </div>
 
                       {/* English + Tamil Title */}
                       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -836,234 +1047,7 @@ export function VethathiriPage({
           </div>
         )}
       </section>
-
-      {/* Isolated Vethathiri Favourites & Recently Played Shortcut Strips */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section
-          aria-label="Vethathiri Favourites"
-          className="rounded-2xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
-              <Heart className="w-4 h-4 text-rose-500" aria-hidden="true" />
-              <span>SKY Favourites</span>
-            </h2>
-            <span className="text-xs text-stone-500 dark:text-slate-400">
-              {favouriteTracks.length}
-            </span>
-          </div>
-
-          {favouriteTracks.length === 0 ? (
-            <p className="text-xs text-stone-500 dark:text-slate-400">
-              Tap the heart icon on any Vethathiri track to pin it here.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {favouriteTracks.map((track) => (
-                <div
-                  key={track.id}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 pl-3 pr-1.5 py-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onPlayTrack(track, vethathiriItem)}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-left hover:text-amber-700 dark:hover:text-amber-300"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
-                    <span className="truncate max-w-[180px]">
-                      {getTrackDisplayTitle(track)}
-                    </span>
-                  </button>
-                  {onToggleFavourite && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavourite(track.id)}
-                      aria-label={`Remove ${getTrackDisplayTitle(track)} from Vethathiri favourites`}
-                      aria-pressed={true}
-                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-                    >
-                      <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section
-          aria-label="Vethathiri Recently Played"
-          className="rounded-2xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
-              <History className="w-4 h-4 text-amber-600" aria-hidden="true" />
-              <span>SKY Recently Played</span>
-            </h2>
-            <span className="text-xs text-stone-500 dark:text-slate-400">
-              {recentTracksList.length}
-            </span>
-          </div>
-
-          {recentTracksList.length === 0 ? (
-            <p className="text-xs text-stone-500 dark:text-slate-400">
-              Your recent Vethathiri sessions will appear here for quick replay.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {recentTracksList.slice(0, 6).map(({ track }) => {
-                const pos = resumePositions[track.id];
-                const showResumeTime =
-                  Boolean(pos) && !pos.completed && pos.positionSeconds > 0;
-                return (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => onPlayTrack(track, vethathiriItem)}
-                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 px-3 py-2 text-xs font-semibold hover:border-amber-500/50 transition-colors"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
-                    <span className="truncate max-w-[170px]">
-                      {getTrackDisplayTitle(track)}
-                    </span>
-                    {showResumeTime && (
-                      <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                        {formatTime(pos.positionSeconds)}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
       </div>
-
-      {/* Weekly SKY Schedule & Practice Guidance (below the audio track list) */}
-      <section
-        aria-label="Weekly SKY Schedule and Practice Guidance"
-        className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5"
-      >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-                {nowContext.timeWindowLabel}
-              </span>
-              {nowContext.lunar.label && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
-                  <MoonStar className="w-3.5 h-3.5" aria-hidden="true" />
-                  {nowContext.lunar.label}
-                </span>
-              )}
-            </div>
-
-            {nowContext.recommendedTrack && (
-              <>
-                <h2 className="text-lg sm:text-xl font-bold tracking-tight">
-                  {getTrackDisplayTitle(nowContext.recommendedTrack)}
-                  {nowContext.recommendedTrack.tamilTitle ? (
-                    <span className="ml-2 text-sm font-medium text-stone-500 dark:text-slate-400">
-                      ({nowContext.recommendedTrack.tamilTitle})
-                    </span>
-                  ) : null}
-                </h2>
-                <p className="text-xs sm:text-sm text-stone-600 dark:text-slate-400 max-w-2xl">
-                  {nowContext.reason}
-                </p>
-              </>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {nowContext.recommendedTrack && (
-              <button
-                type="button"
-                onClick={() =>
-                  onPlayTrack(nowContext.recommendedTrack!, vethathiriItem, {
-                    nightMode: nowContext.recommendedTrack?.isPriorityPick,
-                  })
-                }
-                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm transition-colors"
-              >
-                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span>
-                  Play{' '}
-                  {nowContext.recommendedTrack.durationSeconds
-                    ? `(${formatTime(nowContext.recommendedTrack.durationSeconds)})`
-                    : 'Now'}
-                </span>
-              </button>
-            )}
-
-            {nowContext.secondaryTrack && nowContext.secondaryLabel && (
-              <button
-                type="button"
-                onClick={() => onPlayTrack(nowContext.secondaryTrack!, vethathiriItem)}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-brand-sand dark:bg-slate-800 border border-stone-200/80 dark:border-slate-700 text-xs font-semibold text-stone-700 dark:text-slate-200 hover:bg-stone-100 dark:hover:bg-slate-700 transition-colors"
-              >
-                <Play className="w-3.5 h-3.5 fill-current text-amber-600" aria-hidden="true" />
-                <span>{nowContext.secondaryLabel}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Sun–Sat Weekly WCSC Schedule Strip */}
-        <div className="border-t border-stone-200/70 pt-4 dark:border-slate-800 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-slate-300">
-              Weekly SKY Schedule · Select a day
-            </p>
-            <span className="text-[11px] text-stone-500 dark:text-slate-400">
-              Pournami &amp; Amavasya: Panchabootha Navagraha
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-            {WEEKLY_SKY_SCHEDULE.map((entry) => {
-              const isToday = entry.dayIndex === nowContext.dayIndex;
-              return (
-                <button
-                  key={entry.shortDay}
-                  type="button"
-                  onClick={() => handleSelectScheduleDay(entry)}
-                  className={`min-h-[44px] text-left p-2.5 rounded-2xl border transition-colors ${
-                    isToday
-                      ? 'border-amber-500 bg-amber-500/12 dark:bg-amber-500/20 shadow-sm'
-                      : 'border-stone-200/80 dark:border-slate-800 bg-brand-sand/60 dark:bg-slate-900/50 hover:border-amber-400/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`text-[11px] font-bold uppercase tracking-wider ${
-                        isToday
-                          ? 'text-amber-700 dark:text-amber-300'
-                          : 'text-stone-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {entry.shortDay}
-                    </span>
-                    {isToday && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-600 text-white">
-                        Today
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs font-semibold mt-1 truncate">
-                    {entry.shortTrackName}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-xs text-stone-500 dark:text-slate-400">
-            Practice guidance: Best practiced on an empty or light stomach (2–3 hrs after a heavy meal). Use timestamps in the player to bookmark meditation transitions.
-          </p>
-        </div>
-      </section>
     </div>
   );
 }
