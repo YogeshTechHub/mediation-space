@@ -57,6 +57,7 @@ import {
   isVideoTrack,
 } from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
+import vethathiriSketch from '../assets/vethathiri-sketch.png';
 
 export interface PlayTrackOptions {
   loop?: boolean;
@@ -1315,13 +1316,9 @@ export function AudioPlayer({
 
   const progressPercent =
     duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const visiblePlaybackModes = useMemo(
-    () =>
-      isVethathiri
-        ? PLAYBACK_MODE_OPTIONS.filter((opt) => opt.mode !== 'repeat_queue')
-        : PLAYBACK_MODE_OPTIONS,
-    [isVethathiri],
-  );
+  const visiblePlaybackModes = isVethathiri
+    ? PLAYBACK_MODE_OPTIONS.filter((opt) => opt.mode !== 'repeat_queue')
+    : PLAYBACK_MODE_OPTIONS;
   const effectivePlaybackMode: PlaybackMode =
     isVethathiri && playbackMode === 'repeat_queue' ? 'off' : playbackMode;
   const activeModeMeta =
@@ -1507,6 +1504,23 @@ export function AudioPlayer({
             paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
           }}
         >
+          {isVethathiri && !isVideo && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 -z-10 overflow-hidden flex items-center justify-center"
+            >
+              <img
+                src={vethathiriSketch}
+                alt=""
+                className={`w-[min(86vw,520px)] max-h-[75dvh] object-contain ${
+                  playerNightMode
+                    ? 'opacity-[0.20] brightness-150 contrast-125'
+                    : 'opacity-[0.18] brightness-75 contrast-125 dark:opacity-[0.22] dark:brightness-150 dark:contrast-125'
+                }`}
+              />
+            </div>
+          )}
+
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-2 shrink-0">
             <button

@@ -1074,4 +1074,85 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
         prevEnv;
     }
   });
+
+  it('AudioPlayer transitions cleanly from playback=null to non-null playback and back without hook-order errors', async () => {
+    const audioItem = getGeneralLibraryItems()[0];
+    const audioTrack = audioItem.tracks[0];
+
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: 'http://localhost/',
+    });
+    const prevEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.window.document);
+    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
+    vi.stubGlobal('Event', dom.window.Event);
+
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+
+    let setPlaybackState: (next: { track: typeof audioTrack; item: typeof audioItem } | null) => void =
+      () => {};
+
+    function TestNullToActiveWrapper() {
+      const [playback, setPlayback] = useState<{
+        track: typeof audioTrack;
+        item: typeof audioItem;
+      } | null>(null);
+      const [expanded, setExpanded] = useState(false);
+      setPlaybackState = setPlayback;
+      return createElement(AudioPlayer, {
+        playback,
+        driveAccessToken: null,
+        completedTrackIds: [],
+        offlineMap: {},
+        defaultNightMode: false,
+        reducedMotion: false,
+        playbackMode: 'off',
+        onChangePlaybackMode: vi.fn(),
+        sleepTimerStopAtMs: null,
+        sleepTimerRemainingSeconds: null,
+        onClearSleepTimer: vi.fn(),
+        isExpanded: expanded,
+        onExpandedChange: setExpanded,
+        onClose: () => setPlayback(null),
+        onSelectTrack: vi.fn(),
+        onMarkComplete: vi.fn(),
+        onSaveResume: vi.fn(),
+        onDownloadTrack: vi.fn(async () => {}),
+        onRemoveTrackOffline: vi.fn(async () => {}),
+      });
+    }
+
+    try {
+      await act(async () => {
+        root.render(createElement(TestNullToActiveWrapper));
+      });
+      expect(container.textContent).toBe('');
+
+      await act(async () => {
+        setPlaybackState({ track: audioTrack, item: audioItem });
+      });
+      expect(container.textContent).toContain(audioTrack.title);
+
+      await act(async () => {
+        setPlaybackState(null);
+      });
+      expect(container.textContent).toBe('');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.window.close();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+        prevEnv;
+    }
+  });
 });
