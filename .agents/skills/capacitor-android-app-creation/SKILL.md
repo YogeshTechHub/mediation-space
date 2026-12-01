@@ -39,7 +39,7 @@ Use this skill whenever building, debugging, or shipping a Capacitor Android APK
 - **App Versioning Convention (`package.json` is the single source of truth):**
   - **Major changes:** rounded off (`2.0.0` -> `v2.0`, `3.0.0` -> `v3.0`).
   - **Minor changes:** incremented with points (`1.1.0` -> `v1.1`, `1.2.0` -> `v1.2`, `1.2.1` -> `v1.2.1`).
-  - Both Android `versionName` (`android/app/build.gradle`) and Web `VITE_APP_VERSION` read cleanly from `package.json`, while Android `versionCode` increments per CI build (`GITHUB_RUN_NUMBER`).
+  - Both Android `versionName` (`android/app/build.gradle`) and Web `VITE_APP_VERSION` read cleanly from `package.json`, while Android `versionCode` increments per CI build (`GITHUB_RUN_NUMBER`) and GitHub Releases are tagged as `v<version>-<build>` (e.g. `v2.2-15`).
 
 ## 3. Custom Native Plugins, Permissions & Foreground Services (minSdk 22 / targetSdk 34)
 - **Register custom plugins in `MainActivity.java`:** Any local Capacitor Java plugin (e.g., native media playback service bridge) must be registered via `registerPlugin(MyPlugin.class);` in `MainActivity.onCreate` **before** `super.onCreate(savedInstanceState)` (or inside `init`).

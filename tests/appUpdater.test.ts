@@ -4,15 +4,32 @@ import {
   formatCleanVersion,
   isNewerBuildAvailable,
   parseReleaseBuildNumber,
+  parseReleaseTagFromUrl,
 } from '../src/services/appUpdater';
 
 describe('appUpdater version comparison', () => {
   it('parses build numbers from GitHub release tags', () => {
     expect(parseReleaseBuildNumber('android-8')).toBe(8);
     expect(parseReleaseBuildNumber('android-14')).toBe(14);
+    expect(parseReleaseBuildNumber('v2.2-15')).toBe(15);
+    expect(parseReleaseBuildNumber('v2.3-build.16')).toBe(16);
     expect(parseReleaseBuildNumber('v1.2.3')).toBe(3);
     expect(parseReleaseBuildNumber('')).toBeNull();
     expect(parseReleaseBuildNumber(null)).toBeNull();
+  });
+
+  it('parses release tags from GitHub redirect URLs', () => {
+    expect(
+      parseReleaseTagFromUrl(
+        'https://github.com/YogeshTechHub/mediation-space/releases/tag/v2.2-15',
+      ),
+    ).toBe('v2.2-15');
+    expect(
+      parseReleaseTagFromUrl(
+        'https://github.com/YogeshTechHub/mediation-space/releases/tag/android-14',
+      ),
+    ).toBe('android-14');
+    expect(parseReleaseTagFromUrl(null)).toBeNull();
   });
 
   it('detects when a newer Android build is available', () => {

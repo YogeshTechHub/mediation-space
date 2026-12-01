@@ -122,12 +122,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="android-$GITHUB_RUN_NUMBER"
           ver="${{ steps.app_version.outputs.version }}"
+          tag="v$ver-$GITHUB_RUN_NUMBER"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" Meditation-Space.apk --clobber
           else
             gh release create "$tag" Meditation-Space.apk --target "$GITHUB_SHA" \
-              --title "Meditation Space v$ver (android-$GITHUB_RUN_NUMBER)" \
+              --title "Meditation Space v$ver (Build #$GITHUB_RUN_NUMBER)" \
               --notes "Signed Android installer — Version v$ver (Build #$GITHUB_RUN_NUMBER)." --latest
           fi
