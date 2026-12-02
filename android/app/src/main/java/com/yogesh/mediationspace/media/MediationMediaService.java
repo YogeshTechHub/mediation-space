@@ -131,6 +131,7 @@ public class MediationMediaService extends MediaSessionService {
     private long sleepTimerDurationMs = 0L;
     private long sleepTimerStopAtElapsedMs = 0L;
     private long sleepTimerStopAtEpochMs = 0L;
+    private float playbackVolume = 1.0f;
     private float currentTimerVolumeFactor = 1.0f;
     private int lastEmittedTimerRemainingSec = -1;
 
@@ -319,7 +320,8 @@ public class MediationMediaService extends MediaSessionService {
         @Nullable String artist,
         @Nullable String album,
         @Nullable String trackId,
-        double startPositionSeconds
+        double startPositionSeconds,
+        float volume
     ) {
         if (exoPlayer == null) {
             return;
@@ -347,6 +349,7 @@ public class MediationMediaService extends MediaSessionService {
         transientRetryCount = 0;
         lastKnownPositionMs = startPositionMs;
         isDucked = false;
+        playbackVolume = volume;
 
         MediaSource mediaSource = buildMediaSource(url, currentHeaders, trackId, metadata);
 
@@ -460,7 +463,7 @@ public class MediationMediaService extends MediaSessionService {
         if (exoPlayer != null) {
             exoPlayer.stop();
             exoPlayer.clearMediaItems();
-            exoPlayer.setVolume(1.0f);
+            applyEffectiveVolume();
         }
         isClosingOrSwitching = false;
 
@@ -705,7 +708,7 @@ public class MediationMediaService extends MediaSessionService {
                 emitStateChangeIfChanged(false, currentTrackId, "timer");
                 emitTimeUpdate();
             }
-            exoPlayer.setVolume(1.0f);
+            applyEffectiveVolume();
         }
 
         if (serviceListener != null) {
@@ -725,12 +728,17 @@ public class MediationMediaService extends MediaSessionService {
         }
     }
 
+    public void setPlaybackVolume(float volume) {
+        playbackVolume = volume;
+        applyEffectiveVolume();
+    }
+
     private void applyEffectiveVolume() {
         if (exoPlayer == null) {
             return;
         }
         float duckFactor = isDucked ? DUCK_VOLUME : 1.0f;
-        exoPlayer.setVolume(Math.max(0.0f, Math.min(1.0f, currentTimerVolumeFactor * duckFactor)));
+        exoPlayer.setVolume(Math.max(0.0f, Math.min(1.0f, playbackVolume * currentTimerVolumeFactor * duckFactor)));
     }
 
     private void startPositionUpdates() {

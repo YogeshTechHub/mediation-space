@@ -31,8 +31,6 @@ import {
   Timer,
   Trash2,
   UserCheck,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -57,6 +55,7 @@ import {
   isVideoTrack,
 } from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
+import { PlaybackVolume } from './PlaybackVolume';
 import vethathiriSketch from '../assets/vethathiri-sketch.png';
 
 export interface PlayTrackOptions {
@@ -147,6 +146,25 @@ const SLEEP_TIMER_PRESETS: Array<{ label: string; minutes: number | null }> = [
   { label: '45m', minutes: 45 },
   { label: '60m', minutes: 60 },
 ];
+
+const PLAYBACK_VOLUME_KEY = 'mediation-space:playback-volume';
+
+function readPlaybackVolume(): number {
+  try {
+    const saved = localStorage.getItem(PLAYBACK_VOLUME_KEY);
+    const level = saved === null ? 100 : Number(saved);
+    return Number.isInteger(level) && level >= 0 && level <= 100 ? level : 100;
+  } catch {
+    return 100;
+  }
+}
+
+function supportsMediaVolume(): boolean {
+  if (typeof document === 'undefined') return false;
+  const probe = document.createElement('audio');
+  probe.volume = 0.5;
+  return probe.volume === 0.5;
+}
 
 function createPlaySessionId(trackId: string): string {
   return `ps_${trackId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -277,7 +295,7 @@ export function AudioPlayer({
   const initialAutoPlayedKeyRef = useRef<string | null>(null);
   const playOnVideoExpandRef = useRef<boolean>(false);
   const nativeReadyRef = useRef<boolean>(false);
-  const webSleepFadeTotalMsRef = useRef<number>(10_000);
+  const webSleepFadeFactorRef = useRef(1);
 
   const [internalExpanded, setInternalExpanded] = useState(false);
   const isExpanded = controlledExpanded ?? internalExpanded;
@@ -302,7 +320,11 @@ export function AudioPlayer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
+  const [volumeLevel, setVolumeLevel] = useState(readPlaybackVolume);
   const [isMuted, setIsMuted] = useState(false);
+  const [canSetWebVolume] = useState(supportsMediaVolume);
+  const playbackVolumeRef = useRef({ level: volumeLevel, muted: isMuted });
+  playbackVolumeRef.current = { level: volumeLevel, muted: isMuted };
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [nativePauseReason, setNativePauseReason] = useState<NativePauseReason>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -422,6 +444,43 @@ export function AudioPlayer({
   const getActiveMediaElement = useCallback((): HTMLMediaElement | null => {
     return isVideo ? videoRef.current : audioRef.current;
   }, [isVideo]);
+
+  const applyWebVolume = useCallback((el: HTMLMediaElement | null) => {
+    if (!el) return;
+    const { level, muted } = playbackVolumeRef.current;
+    el.muted = muted || (canSetWebVolume && level === 0);
+    if (canSetWebVolume) {
+      el.volume = (level / 100) * webSleepFadeFactorRef.current;
+    }
+  }, [canSetWebVolume]);
+
+  const setAudioElement = useCallback((el: HTMLAudioElement | null) => {
+    audioRef.current = el;
+    applyWebVolume(el);
+  }, [applyWebVolume]);
+
+  const setVideoElement = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    applyWebVolume(el);
+  }, [applyWebVolume]);
+
+  useEffect(() => {
+    if (isNativeAudio) {
+      void NativeAudioPlayer.setVolume({ volume: isMuted ? 0 : volumeLevel / 100 }).catch(() => {});
+    } else {
+      applyWebVolume(getActiveMediaElement());
+    }
+  }, [isNativeAudio, volumeLevel, isMuted, applyWebVolume, getActiveMediaElement]);
+
+  const changeVolumeLevel = (level: number) => {
+    setVolumeLevel(level);
+    setIsMuted(false);
+    try {
+      localStorage.setItem(PLAYBACK_VOLUME_KEY, String(level));
+    } catch {
+      // Volume can still be adjusted if storage is unavailable.
+    }
+  };
 
   const resetPlaythroughSession = useCallback((trackId: string) => {
     playSessionIdRef.current = createPlaySessionId(trackId);
@@ -750,6 +809,7 @@ export function AudioPlayer({
             return;
           }
           setSourceType(resolved.source);
+          const { level, muted } = playbackVolumeRef.current;
           await NativeAudioPlayer.playTrack({
             url: resolved.url,
             fallbackUrl: resolved.fallbackUrl,
@@ -759,6 +819,7 @@ export function AudioPlayer({
             album: `Mediation Space • ${item.category}`,
             trackId: track.id,
             startPositionSeconds: computedStartPos,
+            volume: muted ? 0 : level / 100,
           });
           if (cancelled || loadTokenRef.current !== loadToken || isClosingRef.current) {
             return;
@@ -918,7 +979,6 @@ export function AudioPlayer({
           setCurrentTime(clamped);
           lastPosRef.current = clamped;
         }
-        el.volume = 1;
         safePlayElement(el, () => recordRecentOnceForSession(track.id, item.id));
         return;
       }
@@ -930,7 +990,6 @@ export function AudioPlayer({
       }
       if (playOnVideoExpandRef.current) {
         playOnVideoExpandRef.current = false;
-        el.volume = 1;
         safePlayElement(el, () => recordRecentOnceForSession(track.id, item.id));
       }
     };
@@ -1146,54 +1205,36 @@ export function AudioPlayer({
     safePlayElement,
   ]);
 
-  // Track initial timer length for proportional Web fade-out when timer < 10s
-  useEffect(() => {
-    if (sleepTimerStopAtMs === null) {
-      webSleepFadeTotalMsRef.current = 10_000;
-      const el = getActiveMediaElement();
-      if (el) el.volume = 1;
-      return;
-    }
-    const remainingAtSet = Math.max(1000, sleepTimerStopAtMs - Date.now());
-    webSleepFadeTotalMsRef.current = Math.min(10_000, remainingAtSet);
-  }, [sleepTimerStopAtMs, getActiveMediaElement]);
-
-  // Web sleep timer: fixed stopAtMs + smooth 10s volume fade-out + pause & restore volume
+  // Web sleep timer fades the selected volume and restores it once paused.
   useEffect(() => {
     if (isNativeAudio || sleepTimerStopAtMs === null) return undefined;
 
+    const fadeWindowMs = Math.min(10_000, Math.max(1000, sleepTimerStopAtMs - Date.now()));
     const tick = () => {
       const remainingMs = sleepTimerStopAtMs - Date.now();
       const el = getActiveMediaElement();
 
       if (remainingMs <= 0) {
-        if (el) {
-          el.pause();
-          el.volume = 1;
-        }
+        el?.pause();
+        webSleepFadeFactorRef.current = 1;
+        applyWebVolume(el);
         setIsPlaying(false);
-        onClearSleepTimer();
+        onClearSleepTimerRef.current();
         return;
       }
 
-      if (el) {
-        const fadeWindowMs = webSleepFadeTotalMsRef.current;
-        if (remainingMs <= fadeWindowMs) {
-          el.volume = Math.max(0, Math.min(1, remainingMs / fadeWindowMs));
-        } else {
-          el.volume = 1;
-        }
-      }
+      webSleepFadeFactorRef.current = Math.min(1, remainingMs / fadeWindowMs);
+      applyWebVolume(el);
     };
 
     tick();
     const intervalId = window.setInterval(tick, 100);
     return () => {
       window.clearInterval(intervalId);
-      const el = getActiveMediaElement();
-      if (el) el.volume = 1;
+      webSleepFadeFactorRef.current = 1;
+      applyWebVolume(getActiveMediaElement());
     };
-  }, [isNativeAudio, sleepTimerStopAtMs, getActiveMediaElement, onClearSleepTimer]);
+  }, [isNativeAudio, sleepTimerStopAtMs, getActiveMediaElement, applyWebVolume]);
 
   const sortedBookmarks = useMemo(
     () =>
@@ -1344,12 +1385,23 @@ export function AudioPlayer({
           ? 'Sleep timer ended'
           : null;
 
+  const volumeControl = (
+    <PlaybackVolume
+      level={volumeLevel}
+      muted={isMuted}
+      canSetLevel={isNativeAudio || canSetWebVolume}
+      nightMode={playerNightMode}
+      onLevelChange={changeVolumeLevel}
+      onMuteChange={setIsMuted}
+    />
+  );
+
   return (
     <>
       {/* WebView <audio> element when not using NativeAudioPlayer */}
       {!isVideo && !isNativeAudio && (
         <audio
-          ref={audioRef}
+          ref={setAudioElement}
           src={mediaUrl ?? undefined}
           onPlay={() => {
             hasEndedRef.current = false;
@@ -1432,6 +1484,7 @@ export function AudioPlayer({
             </button>
 
             <div className="flex items-center gap-1 shrink-0">
+              {volumeControl}
               <button
                 type="button"
                 onClick={() =>
@@ -1629,10 +1682,9 @@ export function AudioPlayer({
                     }`}
                   >
                     <video
-                      ref={videoRef}
+                      ref={setVideoElement}
                       src={mediaUrl ?? undefined}
                       playsInline
-                      muted={isMuted}
                       onClick={() => {
                         if (hasEnded) {
                           handleReplay();
@@ -2086,35 +2138,38 @@ export function AudioPlayer({
           {/* Controls */}
           <div className="w-full max-w-lg mx-auto space-y-3 shrink-0">
             {/* Timeline */}
-            <div>
-              <input
-                type="range"
-                min={0}
-                max={duration || 100}
-                value={Math.min(currentTime, duration || 100)}
-                aria-label="Seek timeline"
-                onChange={(e) => seekToPosition(Number(e.target.value), false)}
-                className="w-full meditation-slider"
-                style={{
-                  background: `linear-gradient(to right, ${
-                    playerNightMode ? '#818CF8' : item.colorPalette.primary
-                  } ${progressPercent}%, ${
-                    playerNightMode ? '#334155' : '#D6D3D1'
-                  } ${progressPercent}%)`,
-                  borderRadius: '9999px',
-                  height: '6px',
-                }}
-              />
-              <div
-                className={`flex justify-between text-xs mt-1.5 font-medium tabular-nums ${
-                  playerNightMode
-                    ? 'text-slate-300'
-                    : 'text-stone-600 dark:text-slate-300'
-                }`}
-              >
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
+            <div className="relative flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={duration || 100}
+                  value={Math.min(currentTime, duration || 100)}
+                  aria-label="Seek timeline"
+                  onChange={(e) => seekToPosition(Number(e.target.value), false)}
+                  className="w-full meditation-slider"
+                  style={{
+                    background: `linear-gradient(to right, ${
+                      playerNightMode ? '#818CF8' : item.colorPalette.primary
+                    } ${progressPercent}%, ${
+                      playerNightMode ? '#334155' : '#D6D3D1'
+                    } ${progressPercent}%)`,
+                    borderRadius: '9999px',
+                    height: '6px',
+                  }}
+                />
+                <div
+                  className={`flex justify-between text-xs mt-1.5 font-medium tabular-nums ${
+                    playerNightMode
+                      ? 'text-slate-300'
+                      : 'text-stone-600 dark:text-slate-300'
+                  }`}
+                >
+                  <span>{formatTime(currentTime)}</span>
+                  <span>{formatTime(duration)}</span>
+                </div>
               </div>
+              {volumeControl}
             </div>
 
             {/* Transport Buttons */}
@@ -2185,26 +2240,6 @@ export function AudioPlayer({
                 >
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
                   <span>Replay</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsMuted((prev) => !prev)}
-                  aria-label={isMuted ? 'Unmute video' : 'Mute video'}
-                  aria-pressed={isMuted}
-                  className={`min-w-[44px] min-h-[44px] p-2.5 rounded-2xl border flex items-center justify-center transition-colors ${
-                    isMuted
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                      : playerNightMode
-                        ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-700 dark:text-slate-200 hover:bg-stone-50'
-                  }`}
-                >
-                  {isMuted ? (
-                    <VolumeX className="w-5 h-5" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="w-5 h-5" aria-hidden="true" />
-                  )}
                 </button>
 
                 <button

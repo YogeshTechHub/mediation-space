@@ -11,6 +11,7 @@ export interface PlayNativeTrackOptions {
   album: string;
   trackId: string;
   startPositionSeconds?: number;
+  volume?: number;
 }
 
 export interface NativePlaybackState {
@@ -53,6 +54,7 @@ export type NativeSleepTimerEndedEvent = Record<string, never>;
 
 export interface NativeAudioPlayerPlugin {
   playTrack(options: PlayNativeTrackOptions): Promise<{ ok: boolean }>;
+  setVolume(options: { volume: number }): Promise<{ ok: boolean }>;
   pause(): Promise<{ ok: boolean }>;
   resume(): Promise<{ ok: boolean }>;
   stop(): Promise<{ ok: boolean }>;
@@ -97,6 +99,7 @@ const noopHandle: PluginListenerHandle = {
 
 const webFallback: NativeAudioPlayerPlugin = {
   playTrack: async () => ({ ok: false }),
+  setVolume: async () => ({ ok: false }),
   pause: async () => ({ ok: false }),
   resume: async () => ({ ok: false }),
   stop: async () => ({ ok: false }),

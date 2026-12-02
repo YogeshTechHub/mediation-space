@@ -150,9 +150,31 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
         double startPositionSeconds = startPosObj != null ? startPosObj : 0.0;
 
         Map<String, String> headers = extractHeaders(call.getObject("headers"));
+        Double volume = call.getDouble("volume", 1.0);
+        if (!isValidVolume(volume)) {
+            call.reject("Volume must be between 0 and 1");
+            return;
+        }
 
         runWithService(service -> {
-            service.playTrack(url.trim(), headers, fallbackUrl, title, artist, album, trackId, startPositionSeconds);
+            service.playTrack(url.trim(), headers, fallbackUrl, title, artist, album, trackId, startPositionSeconds, volume.floatValue());
+            call.resolve(okResult());
+        });
+    }
+
+    private static boolean isValidVolume(@Nullable Double volume) {
+        return volume != null && volume >= 0.0 && volume <= 1.0;
+    }
+
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        Double volume = call.getDouble("volume");
+        if (!isValidVolume(volume)) {
+            call.reject("Volume must be between 0 and 1");
+            return;
+        }
+        runWithService(service -> {
+            service.setPlaybackVolume(volume.floatValue());
             call.resolve(okResult());
         });
     }
