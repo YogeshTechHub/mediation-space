@@ -1,0 +1,22 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { AppUpdates } from '../src/components/AppUpdates';
+import { idleStage } from '../src/services/updateFlow';
+import type { AndroidUpdates } from '../src/hooks/useAndroidUpdates';
+vi.mock('../src/components/ReleaseHistory', () => ({ default: () => null }));
+let root: Root;
+const host = document.createElement('div');
+afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); });
+it('never opens Android installation automatically and waits for playback to pause', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  root = createRoot(host);
+  const updates: AndroidUpdates = { android: true, info: null, stage: { ...idleStage, status: 'ready', tag: 'v2.4-17' }, busy: false, error: null, check: vi.fn(), install: vi.fn() };
+  const render = (playing: boolean) => act(() => root.render(createElement(AppUpdates, { updates, playing, webUpdateAvailable: false, refreshWebApp: vi.fn() })));
+  render(true);
+  expect(host.querySelector('button')?.disabled).toBe(true);
+  expect(updates.install).not.toHaveBeenCalled();
+  render(false);
+  host.querySelector('button')?.click();
+  expect(updates.install).toHaveBeenCalledOnce();
+});

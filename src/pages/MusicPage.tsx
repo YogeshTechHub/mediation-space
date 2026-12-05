@@ -9,7 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { CatalogItem, CatalogTrack } from '../types/catalog';
-import { catalog } from '../data/catalog';
+import { useCatalog } from '../data/catalog';
 import type { ActivePlayback } from '../components/AudioPlayer';
 
 interface MusicPageProps {
@@ -32,6 +32,7 @@ export function MusicPage({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [localEntries, setLocalEntries] = useState<LocalMusicEntry[]>([]);
 
+  const catalog = useCatalog();
   const musicItems = catalog.sections.music ?? [];
   const supportedFormats = catalog.musicMetadata?.supportedFormats ?? [
     'mp3',

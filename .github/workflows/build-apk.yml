@@ -72,9 +72,9 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Test Android update policy and build Debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew testDebugUnitTest assembleDebug
 
       - name: Rename Debug APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Mediation-Space-debug.apk
@@ -129,5 +129,5 @@ jobs:
           else
             gh release create "$tag" Meditation-Space.apk --target "$GITHUB_SHA" \
               --title "Meditation Space v$ver (Build #$GITHUB_RUN_NUMBER)" \
-              --notes "Signed Android installer — Version v$ver (Build #$GITHUB_RUN_NUMBER)." --latest
+              --notes "$(git log -1 --format='%s' "$GITHUB_SHA")" --latest
           fi

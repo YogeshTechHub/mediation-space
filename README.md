@@ -65,6 +65,15 @@ The app works out-of-the-box in **Local Demo Mode** without any API keys. To ena
 
 The Android workflow publishes a verified APK on pushes to main. Configure the existing release keystore in Actions secrets using KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD. Keep using the same signing key for updates.
 
+### In-app updates (v2.4 onward)
+
+- **Android:** Install the first updater-enabled signed release once. On later launches and while open, the app checks GitHub Releases and downloads newer builds without opening a browser. In **Profile → App updates**, pause playback, tap **Install update**, and confirm Android’s system prompt. On Android 8+, you may first need to allow installs from this app, return, and tap Install again. The OS replaces the installed app; it cannot apply a native update without stopping the old process.
+- **Storage:** The app stages one installer in its private cache, not the public Downloads folder. Updating with the same package name and signing key preserves saved tracks, progress and preferences. Android still needs temporary free space. If the process is killed during a download, it can retry on the next launch. A debug-signed install cannot upgrade to a release signed with a different key; do not uninstall to troubleshoot if you need to keep local data.
+- **Content and web:** Published catalog changes can appear without restarting playback. A web interface update is offered separately; close the player and choose **Refresh to update**. The APK runs its bundled interface; it does not load executable code from Pages.
+- **Release history:** Profile → App updates lists published stable GitHub releases, dates and notes. The last successfully loaded list remains available offline.
+
+**Before publishing:** Test with two release builds signed by the same key. Install the lower build, save an offline track, publish the higher build, and check download progress while listening. Cancel the Android installer once, then retry and confirm. Reopen and verify the new build number, saved track and progress. Also check offline launch and that no APK appeared in the public Downloads folder.
+
 ## 3. Access the Live GitHub Pages Web App
 
 The web version is automatically deployed by `.github/workflows/deploy-web.yml` using `VITE_BASE_PATH=/mediation-space/`:

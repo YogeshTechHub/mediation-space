@@ -18,6 +18,7 @@ import type {
 import {
   formatTime,
   getExploreItems,
+  useCatalog,
   getExploreTagCounts,
   getPackProgress,
   getReliableItemDurationMinutes,
@@ -106,7 +107,8 @@ export function ExplorePage({
   const [languageFilter, setLanguageFilter] = useState<LanguageFilter>('all');
   const [showAllTracks, setShowAllTracks] = useState(false);
 
-  const exploreItems = useMemo(() => getExploreItems(), []);
+  const catalog = useCatalog();
+  const exploreItems = useMemo(() => getExploreItems(), [catalog]);
   const totalCollections = exploreItems.length;
   const totalTracks = useMemo(
     () => exploreItems.reduce((sum, item) => sum + item.tracks.length, 0),

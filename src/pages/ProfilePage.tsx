@@ -1,21 +1,19 @@
+import { AppUpdates } from '../components/AppUpdates';
+import type { AndroidUpdates } from '../hooks/useAndroidUpdates';
 import { useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
-  AlertTriangle,
   Award,
   Bell,
   Clock,
   Download,
-  ExternalLink,
   Flame,
   HardDrive,
   Info,
-  Loader2,
   LogIn,
   LogOut,
   Monitor,
   Moon,
-  RefreshCw,
   Sun,
   Trash2,
   User as UserIcon,
@@ -24,8 +22,6 @@ import {
   APK_LATEST_DOWNLOAD_URL,
   formatAppVersionLabel,
   getBundledAppVersion,
-  openApkDownload,
-  type UpdateCheckResult,
 } from '../services/appUpdater';
 import type {
   OfflineTrackRecord,
@@ -35,7 +31,7 @@ import type {
 } from '../types/catalog';
 import type { AuthSession } from '../services/firebase';
 import {
-  catalog,
+  useCatalog,
   formatBytes,
   getGeneralLibraryItems,
   getPackProgress,
@@ -45,9 +41,10 @@ interface ProfilePageProps {
   authSession: AuthSession;
   syncState: SyncState;
   offlineMap: Record<string, OfflineTrackRecord>;
-  updateInfo?: UpdateCheckResult | null;
-  checkingUpdates?: boolean;
-  onCheckForUpdates?: () => Promise<UpdateCheckResult | null>;
+  updates: AndroidUpdates;
+  playing: boolean;
+  webUpdateAvailable: boolean;
+  refreshWebApp: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onUpdatePreferences: (partial: Partial<UserPreferences>) => void;
@@ -109,9 +106,7 @@ export function ProfilePage({
   authSession,
   syncState,
   offlineMap,
-  updateInfo = null,
-  checkingUpdates = false,
-  onCheckForUpdates,
+  updates, playing, webUpdateAvailable, refreshWebApp,
   onSignIn,
   onSignOut,
   onUpdatePreferences,
@@ -120,7 +115,8 @@ export function ProfilePage({
 }: ProfilePageProps) {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
+  const catalog = useCatalog();
+  const updateInfo = updates.info;
   const isNativeAndroid = Capacitor.isNativePlatform();
   const bundledVersion = getBundledAppVersion();
   const displayVersion = updateInfo?.supported
@@ -136,7 +132,7 @@ export function ProfilePage({
     [downloadedTracks],
   );
 
-  const generalLibraryItems = useMemo(() => getGeneralLibraryItems(), []);
+  const generalLibraryItems = useMemo(() => getGeneralLibraryItems(), [catalog]);
   const totalGeneralTracks = useMemo(
     () => generalLibraryItems.reduce((sum, item) => sum + item.tracks.length, 0),
     [generalLibraryItems],
@@ -162,18 +158,7 @@ export function ProfilePage({
       pack,
       progress: getPackProgress(pack, syncState.completedTrackIds),
     }));
-  }, [syncState.completedTrackIds]);
-
-  const handleOpenExternalUrl = (url: string) => {
-    setUpdateError(null);
-    void openApkDownload(url).catch((err: unknown) => {
-      setUpdateError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to open download link in browser.',
-      );
-    });
-  };
+  }, [catalog, syncState.completedTrackIds]);
 
   const handleAuthAction = async (action: 'in' | 'out') => {
     setAuthBusy(true);
@@ -443,101 +428,7 @@ export function ProfilePage({
         </div>
       </section>
 
-      {/* App Updates (Android APK) */}
-      {isNativeAndroid && onCheckForUpdates && (
-        <section className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <RefreshCw className="w-5 h-5 text-brand-orange" aria-hidden="true" />
-              <div>
-                <h3 className="text-base font-bold">App Updates</h3>
-                <p className="text-xs text-stone-500 dark:text-slate-400">
-                  {updateInfo?.installedBuild
-                    ? `Installed Build #${updateInfo.installedBuild} (v${updateInfo.installedVersion})`
-                    : 'Check GitHub Releases for newer APK builds'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={checkingUpdates}
-                onClick={() => {
-                  setUpdateError(null);
-                  void onCheckForUpdates().catch((err: unknown) => {
-                    setUpdateError(
-                      err instanceof Error
-                        ? err.message
-                        : 'Could not reach GitHub Releases. Check your connection.',
-                    );
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-50 dark:hover:bg-slate-800 disabled:opacity-60"
-              >
-                {checkingUpdates ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>{checkingUpdates ? 'Checking...' : 'Check for Updates'}</span>
-              </button>
-
-              {updateInfo?.updateAvailable && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenExternalUrl(updateInfo.downloadUrl)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-brand-orange text-white text-xs font-semibold shadow-sm"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Update to {updateInfo.latestTag ?? `Build #${updateInfo.latestBuild}`}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {updateInfo &&
-            !updateInfo.updateAvailable &&
-            !updateError &&
-            !updateInfo.errorMessage &&
-            updateInfo.latestBuild !== null && (
-              <p className="text-xs text-emerald-600 dark:text-emerald-400">
-                You are on the latest release ({updateInfo.latestTag ?? `Build #${updateInfo.installedBuild}`}).
-              </p>
-            )}
-
-          {updateInfo?.errorMessage && !updateError && (
-            <div
-              className={`flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2.5 rounded-xl ${
-                updateInfo.rateLimited
-                  ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20'
-                  : 'bg-rose-500/10 text-rose-500'
-              }`}
-            >
-              <div className="flex items-start gap-2 min-w-0 flex-1">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{updateInfo.errorMessage}</span>
-              </div>
-              {updateInfo.releaseUrl && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenExternalUrl(updateInfo.releaseUrl!)}
-                  className="inline-flex items-center gap-1 font-semibold underline shrink-0 min-h-[32px]"
-                >
-                  <span>Open Releases</span>
-                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {updateError && (
-            <p className="text-xs text-rose-500 bg-rose-500/10 px-3 py-2 rounded-xl">
-              {updateError}
-            </p>
-          )}
-        </section>
-      )}
+      <AppUpdates updates={updates} playing={playing} webUpdateAvailable={webUpdateAvailable} refreshWebApp={refreshWebApp} />
 
       {/* Offline Storage Manager */}
       <section className="rounded-3xl bg-white dark:bg-brand-twilight border border-stone-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">

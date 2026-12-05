@@ -27,7 +27,7 @@ import type {
 } from '../types/catalog';
 import type { PlayTrackOptions } from '../components/AudioPlayer';
 import {
-  catalog,
+  useCatalog,
   formatBytes,
   formatTime,
   getTrackDisplayTitle,
@@ -175,6 +175,7 @@ export function VethathiriPage({
   const [highlightedTrackId, setHighlightedTrackId] = useState<string | null>(null);
   const { now } = useTimeWindow();
 
+  const catalog = useCatalog();
   const vethathiriItem = catalog.sections.vethathiri?.[0];
   const tracks = useMemo(() => {
     const raw = vethathiriItem?.tracks ?? [];
@@ -487,7 +488,7 @@ export function VethathiriPage({
         <img
           src={vethathiriSketch}
           alt=""
-          className="w-[min(86vw,520px)] max-h-[75dvh] object-contain opacity-[0.09] dark:opacity-[0.13] dark:brightness-150"
+          className="w-[min(86vw,520px)] max-h-[75dvh] object-contain opacity-[0.18] brightness-75 contrast-125 dark:opacity-[0.22] dark:brightness-150 dark:contrast-125"
         />
       </div>
 

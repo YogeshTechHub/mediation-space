@@ -21,7 +21,7 @@ import type {
   TodayTimeGroup,
 } from '../types/catalog';
 import {
-  catalog,
+  useCatalog,
   formatTime,
   getExploreItems,
   getGeneralLibraryItems,
@@ -144,6 +144,7 @@ export function TodayPage({
   const [selectedMood, setSelectedMood] = useState<MoodId | null>(null);
   const [orbBreathing, setOrbBreathing] = useState(false);
 
+  const catalog = useCatalog();
   const { timeWindow, now } = useTimeWindow();
   const hour = now.getHours();
   const { greeting, subtitle, isEvening, isNight } = getTimeGreeting(
@@ -155,7 +156,7 @@ export function TodayPage({
   // Determine window-aware Hero Pick (day 05:00-20:59 vs night 21:00-04:59), excluding Vethathiri
   const heroPick = useMemo(
     () => getContinueOrRecommendedForWindow(syncState, timeWindow),
-    [syncState, timeWindow],
+    [syncState, timeWindow, catalog],
   );
 
   const heroPack = heroPick?.item;
@@ -175,7 +176,7 @@ export function TodayPage({
       }
     }
     return map;
-  }, []);
+  }, [catalog]);
 
   const effectiveFavouriteIds = favouriteTrackIds ?? syncState.favouriteTrackIds ?? [];
   const effectiveRecentTracks = recentTracks ?? syncState.recentTracks ?? [];
@@ -219,7 +220,7 @@ export function TodayPage({
   const exploreTrackCount = useMemo(
     () =>
       getExploreItems().reduce((sum, item) => sum + item.tracks.length, 0),
-    [],
+    [catalog],
   );
 
   const moodRecommendation = useMemo(() => {
@@ -239,13 +240,13 @@ export function TodayPage({
         ),
       ) ?? catalog.sections.minis[0] ?? catalog.sections.packs[0];
     return { mood, item: match };
-  }, [selectedMood]);
+  }, [selectedMood, catalog]);
 
   const sosMinis = useMemo(() => {
     const miniPack = catalog.sections.minis[0];
     if (!miniPack) return [];
     return miniPack.tracks.slice(0, 4).map((track) => ({ track, item: miniPack }));
-  }, []);
+  }, [catalog]);
 
   const heroBadgeLabel = useMemo(() => {
     if (!heroPick) return 'Daily Pick';

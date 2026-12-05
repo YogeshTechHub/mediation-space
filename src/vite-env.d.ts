@@ -2,6 +2,8 @@
 
 interface ImportMetaEnv {
   readonly VITE_APP_VERSION?: string;
+  readonly VITE_SHELL_BUILD_ID: string;
+  readonly VITE_CATALOG_REVISION: string;
   readonly VITE_BUILD_NUMBER?: string;
   readonly VITE_BASE_PATH?: string;
   readonly VITE_FIREBASE_API_KEY?: string;

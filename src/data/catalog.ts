@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+import { createLiveCatalog } from '../services/liveCatalog';
 import rawCatalog from './catalog.json';
 import type {
   CatalogData,
@@ -7,7 +9,13 @@ import type {
   TodayTimeGroup,
 } from '../types/catalog';
 
-export const catalog: CatalogData = rawCatalog as CatalogData;
+const bundled = rawCatalog as CatalogData;
+export const liveCatalog = createLiveCatalog(bundled, import.meta.env.VITE_CATALOG_REVISION);
+// Non-React selectors and sync migrations consume this live ES module binding.
+export let catalog = liveCatalog.getSnapshot();
+export function useCatalog(): CatalogData {
+  return useSyncExternalStore(liveCatalog.subscribe, liveCatalog.getSnapshot, liveCatalog.getSnapshot);
+}
 
 const GENERAL_SECTIONS: CatalogSection[] = [
   'packs',
@@ -58,11 +66,14 @@ const TAG_DISPLAY_LABELS: Record<string, string> = {
   'ages-9-12': 'Ages 9–12',
 };
 
-const vethathiriTrackIdSet = new Set<string>(
-  (catalog.sections.vethathiri ?? []).flatMap((item) =>
-    item.tracks.map((track) => track.id),
-  ),
-);
+function vethathiriIds(data: CatalogData) {
+  return new Set(data.sections.vethathiri.flatMap(item => item.tracks.map(track => track.id)));
+}
+let vethathiriTrackIdSet = vethathiriIds(catalog);
+liveCatalog.subscribe(() => {
+  catalog = liveCatalog.getSnapshot();
+  vethathiriTrackIdSet = vethathiriIds(catalog);
+});
 
 export function getAllCatalogItems(): CatalogItem[] {
   const sections: CatalogSection[] = [

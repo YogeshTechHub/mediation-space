@@ -8,7 +8,7 @@ import {
 import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/catalog';
 import type { PlayTrackOptions } from '../components/AudioPlayer';
 import {
-  catalog,
+  useCatalog,
   getNextUncompletedTrack,
 } from '../data/catalog';
 
@@ -44,6 +44,7 @@ export function SleepPage({
   onPlayTrack,
   onOpenPack,
 }: SleepPageProps) {
+  const catalog = useCatalog();
   const sleepItems = catalog.sections.sleep ?? [];
   const featured = sleepItems[0];
   const featuredTrack = featured
