@@ -10,6 +10,8 @@ import {
   ChevronUp,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   Heart,
   ListOrdered,
   Loader2,
@@ -27,13 +29,16 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sun,
   Timer,
   Trash2,
   UserCheck,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
+  AmbientPreferences,
   CatalogItem,
   CatalogTrack,
   OfflineTrackRecord,
@@ -56,6 +61,9 @@ import {
 } from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
 import { PlaybackVolume } from './PlaybackVolume';
+import { AmbientIcon } from './AmbientIcon';
+import { AMBIENT_SOUNDS } from '../data/ambientCatalog';
+import { syncAmbientAudio } from '../services/ambientAudio';
 import vethathiriSketch from '../assets/vethathiri-sketch.png';
 
 export interface PlayTrackOptions {
@@ -126,6 +134,8 @@ export interface AudioPlayerProps {
   onDownloadTrack: (track: CatalogTrack) => Promise<void>;
   onRemoveTrackOffline: (trackId: string) => Promise<void>;
   onPlaybackActiveChange?: (isPlaying: boolean) => void;
+  ambientPrefs?: AmbientPreferences;
+  onUpdateAmbientPrefs?: (patch: Partial<AmbientPreferences>) => void;
 }
 
 const PLAYBACK_MODE_OPTIONS: Array<{
@@ -273,6 +283,8 @@ export function AudioPlayer({
   onDownloadTrack,
   onRemoveTrackOffline,
   onPlaybackActiveChange,
+  ambientPrefs,
+  onUpdateAmbientPrefs,
 }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -336,10 +348,54 @@ export function AudioPlayer({
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [showSleepPicker, setShowSleepPicker] = useState(false);
 
-  // Vethathiri-only bookmark UI state
+  // Vethathiri-only bookmark & ambient UI state
   const [bookmarkLabelInput, setBookmarkLabelInput] = useState('');
   const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
   const [editingBookmarkLabel, setEditingBookmarkLabel] = useState('');
+  const [showAmbientSettings, setShowAmbientSettings] = useState(false);
+  const wasVethathiriAmbientPlayingRef = useRef(false);
+
+  const isVethathiriPlayback = Boolean(playback && isVethathiriItem(playback.item));
+  const vethathiriAmbientLayers = useMemo(() => {
+    if (!isVethathiriPlayback || !ambientPrefs) return [];
+    const activeSet = new Set(ambientPrefs.vethathiriActiveIds);
+    return AMBIENT_SOUNDS.filter(
+      (s) => activeSet.has(s.id) && offlineMap[s.id]?.status === 'downloaded',
+    ).map((s) => ({
+      track: s.track,
+      volumePercent: ambientPrefs.volumes[s.id] ?? s.defaultVolume,
+    }));
+  }, [isVethathiriPlayback, ambientPrefs, offlineMap]);
+
+  useEffect(() => {
+    const shouldPlay = Boolean(
+      isVethathiriPlayback && isPlaying && vethathiriAmbientLayers.length > 0,
+    );
+    if (shouldPlay) {
+      wasVethathiriAmbientPlayingRef.current = true;
+      void syncAmbientAudio({
+        layers: vethathiriAmbientLayers,
+        playing: true,
+        syncWithMain: true,
+        meanderEnabled: ambientPrefs?.meanderEnabled,
+        offlineMap,
+      });
+    } else if (wasVethathiriAmbientPlayingRef.current) {
+      wasVethathiriAmbientPlayingRef.current = false;
+      void syncAmbientAudio({
+        layers: [],
+        playing: false,
+        syncWithMain: true,
+        offlineMap,
+      });
+    }
+  }, [
+    isVethathiriPlayback,
+    isPlaying,
+    vethathiriAmbientLayers,
+    ambientPrefs?.meanderEnabled,
+    offlineMap,
+  ]);
 
   const track = playback?.track ?? null;
   const item = playback?.item ?? null;
@@ -2331,6 +2387,181 @@ export function AudioPlayer({
                 >
                   <SkipForward className="w-5 h-5" aria-hidden="true" />
                 </button>
+              </div>
+            )}
+
+            {/* Vethathiri-only Background Ambient Mixer */}
+            {isVethathiri && !isVideo && (
+              <div
+                data-vethathiri-ambient-bar="true"
+                className={`rounded-2xl border p-2.5 space-y-2.5 ${
+                  playerNightMode
+                    ? 'bg-slate-900/85 border-slate-700 text-slate-100'
+                    : 'bg-white/85 dark:bg-slate-900/75 border-stone-200 dark:border-slate-700 text-brand-slate dark:text-slate-100'
+                }`}
+              >
+                {(() => {
+                  const downloadedAmbient = AMBIENT_SOUNDS.filter(
+                    (s) => offlineMap[s.id]?.status === 'downloaded',
+                  );
+                  const hiddenSet = new Set(ambientPrefs?.vethathiriHiddenIds ?? []);
+                  const activeSet = new Set(ambientPrefs?.vethathiriActiveIds ?? []);
+                  const visibleAmbient = downloadedAmbient.filter(
+                    (s) => !hiddenSet.has(s.id),
+                  );
+
+                  if (downloadedAmbient.length === 0) {
+                    return (
+                      <p className="text-[11px] text-center text-stone-500 dark:text-slate-400 py-1">
+                        Download sounds in the Ambient tab to layer background audio here.
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                          {visibleAmbient.length === 0 ? (
+                            <span className="text-[11px] text-stone-500 dark:text-slate-400 px-1">
+                              All ambient icons hidden — open Settings to show.
+                            </span>
+                          ) : (
+                            visibleAmbient.map((sound) => {
+                              const isOn = activeSet.has(sound.id);
+                              return (
+                                <button
+                                  key={sound.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (!onUpdateAmbientPrefs || !ambientPrefs) return;
+                                    const nextIds = isOn
+                                      ? ambientPrefs.vethathiriActiveIds.filter(
+                                          (id) => id !== sound.id,
+                                        )
+                                      : [...ambientPrefs.vethathiriActiveIds, sound.id];
+                                    onUpdateAmbientPrefs({
+                                      vethathiriActiveIds: nextIds,
+                                    });
+                                  }}
+                                  aria-pressed={isOn}
+                                  aria-label={`${isOn ? 'Mute' : 'Enable'} ${sound.title} background`}
+                                  title={sound.title}
+                                  className={`min-w-[44px] min-h-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold border transition-all ${
+                                    isOn
+                                      ? playerNightMode
+                                        ? 'bg-indigo-500/30 border-indigo-400 text-indigo-100 shadow-sm'
+                                        : 'bg-brand-orange text-white border-brand-orange shadow-sm'
+                                      : playerNightMode
+                                        ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                                        : 'bg-stone-100 dark:bg-slate-800 border-stone-200 dark:border-slate-700 text-stone-600 dark:text-slate-300 hover:bg-stone-200/70'
+                                  }`}
+                                >
+                                  <AmbientIcon kind={sound.icon} className="w-4 h-4 shrink-0" />
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAmbientSettings((v) => !v)}
+                          aria-expanded={showAmbientSettings}
+                          aria-label="Ambient sound settings"
+                          title="Ambient volume & visibility settings"
+                          className={`min-w-[44px] min-h-[44px] px-2.5 rounded-xl border flex items-center justify-center transition-colors shrink-0 ${
+                            showAmbientSettings
+                              ? playerNightMode
+                                ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200'
+                                : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                              : playerNightMode
+                                ? 'bg-slate-800 border-slate-700 text-slate-300'
+                                : 'bg-stone-100 dark:bg-slate-800 border-stone-200 dark:border-slate-700 text-stone-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {showAmbientSettings && ambientPrefs && onUpdateAmbientPrefs && (
+                        <div className="pt-2 border-t border-stone-200/80 dark:border-slate-700/80 space-y-2.5">
+                          {downloadedAmbient.map((sound) => {
+                            const vol =
+                              ambientPrefs.volumes[sound.id] ?? sound.defaultVolume;
+                            const isHidden = hiddenSet.has(sound.id);
+                            return (
+                              <div
+                                key={sound.id}
+                                className="flex items-center gap-2 text-xs"
+                              >
+                                <AmbientIcon
+                                  kind={sound.icon}
+                                  className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300"
+                                />
+                                <span className="w-24 truncate font-medium">
+                                  {sound.title}
+                                </span>
+                                <Volume2 className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={vol}
+                                  onChange={(e) =>
+                                    onUpdateAmbientPrefs({
+                                      volumes: {
+                                        ...ambientPrefs.volumes,
+                                        [sound.id]: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  aria-label={`${sound.title} background volume`}
+                                  className="flex-1 accent-brand-orange h-1.5 cursor-pointer"
+                                />
+                                <span className="w-8 text-right tabular-nums text-[11px] opacity-75">
+                                  {vol}%
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextHidden = isHidden
+                                      ? ambientPrefs.vethathiriHiddenIds.filter(
+                                          (id) => id !== sound.id,
+                                        )
+                                      : [...ambientPrefs.vethathiriHiddenIds, sound.id];
+                                    const nextActive = !isHidden
+                                      ? ambientPrefs.vethathiriActiveIds.filter(
+                                          (id) => id !== sound.id,
+                                        )
+                                      : ambientPrefs.vethathiriActiveIds;
+                                    onUpdateAmbientPrefs({
+                                      vethathiriHiddenIds: nextHidden,
+                                      vethathiriActiveIds: nextActive,
+                                    });
+                                  }}
+                                  aria-label={
+                                    isHidden
+                                      ? `Show ${sound.title} in Vethathiri`
+                                      : `Hide ${sound.title} in Vethathiri`
+                                  }
+                                  title={isHidden ? 'Show icon' : 'Hide icon'}
+                                  className="p-1.5 rounded-lg hover:bg-stone-200/70 dark:hover:bg-slate-800 text-stone-500 dark:text-slate-300"
+                                >
+                                  {isHidden ? (
+                                    <EyeOff className="w-4 h-4 opacity-50" />
+                                  ) : (
+                                    <Eye className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 

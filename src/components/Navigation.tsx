@@ -1,4 +1,4 @@
-import { Compass, Flower2, Moon, Music, Sun, User } from 'lucide-react';
+import { CloudRain, Compass, Flower2, Moon, Sun, User } from 'lucide-react';
 import { getBundledAppVersion } from '../services/appUpdater';
 
 export type NavTab =
@@ -6,7 +6,7 @@ export type NavTab =
   | 'meditate'
   | 'vethathiri'
   | 'sleep'
-  | 'music'
+  | 'ambient'
   | 'profile';
 
 interface NavigationProps {
@@ -31,7 +31,7 @@ const NAV_ITEMS: Array<{
     icon: Flower2,
   },
   { id: 'sleep', label: 'Sleep', mobileLabel: 'Sleep', icon: Moon },
-  { id: 'music', label: 'Music', mobileLabel: 'Music', icon: Music },
+  { id: 'ambient', label: 'Ambient', mobileLabel: 'Ambient', icon: CloudRain },
   { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: User },
 ];
 

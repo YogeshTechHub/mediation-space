@@ -52,6 +52,12 @@ export interface NativeSleepTimerTickEvent {
 
 export type NativeSleepTimerEndedEvent = Record<string, never>;
 
+export interface AmbientLayerPayload {
+  id: string;
+  url: string;
+  volume: number;
+}
+
 export interface NativeAudioPlayerPlugin {
   playTrack(options: PlayNativeTrackOptions): Promise<{ ok: boolean }>;
   setVolume(options: { volume: number }): Promise<{ ok: boolean }>;
@@ -65,6 +71,11 @@ export interface NativeAudioPlayerPlugin {
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
   moveToBackground(): Promise<{ ok: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
+  setAmbientLayers(options: {
+    layers: AmbientLayerPayload[];
+    playing: boolean;
+    syncWithMain: boolean;
+  }): Promise<{ ok: boolean }>;
 
   addListener(
     eventName: 'stateChange',
@@ -122,6 +133,7 @@ const webFallback: NativeAudioPlayerPlugin = {
   },
   moveToBackground: async () => ({ ok: false }),
   requestNotificationPermission: async () => ({ granted: false }),
+  setAmbientLayers: async () => ({ ok: false }),
   addListener: async () => noopHandle,
   removeAllListeners: async () => {},
 };

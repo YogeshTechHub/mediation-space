@@ -34,6 +34,7 @@ import {
 import { NativeAudioPlayer } from './services/nativeAudio';
 import {
   addVethathiriBookmark,
+  createDefaultAmbientPreferences,
   deleteVethathiriBookmark,
   loadLocalSyncState,
   markSessionCompleted,
@@ -42,6 +43,7 @@ import {
   subscribeSyncState,
   syncWithFirestore,
   toggleFavouriteTrack,
+  updateAmbientPreferences,
   updatePreferences,
   updateVethathiriBookmark,
 } from './services/syncStore';
@@ -56,8 +58,9 @@ import { TodayPage } from './pages/TodayPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { VethathiriPage } from './pages/VethathiriPage';
 import { SleepPage } from './pages/SleepPage';
-import { MusicPage } from './pages/MusicPage';
+import { AmbientPage } from './pages/AmbientPage';
 import { ProfilePage } from './pages/ProfilePage';
+import type { AmbientPreferences } from './types/catalog';
 
 function buildOfflineMap(): Record<string, OfflineTrackRecord> {
   const map: Record<string, OfflineTrackRecord> = {};
@@ -282,17 +285,6 @@ export function App() {
     [uid, requestAndroidNotificationPermissionIfNeeded],
   );
 
-  const handlePlayLocalTrack = useCallback(
-    (playback: ActivePlayback) => {
-      requestAndroidNotificationPermissionIfNeeded();
-      setActivePlayback({
-        ...playback,
-        playSessionNonce: Date.now(),
-      });
-    },
-    [requestAndroidNotificationPermissionIfNeeded],
-  );
-
   const handleChangePlaybackMode = useCallback(
     (mode: PlaybackMode) => {
       updatePreferences({ playbackMode: mode }, uid);
@@ -450,6 +442,22 @@ export function App() {
     [uid],
   );
 
+  const handleUpdateAmbientPreferences = useCallback(
+    (patch: Partial<AmbientPreferences>) => {
+      updateAmbientPreferences(patch, uid);
+    },
+    [uid],
+  );
+
+  const ambientPrefs = useMemo(
+    () => syncState.preferences.ambient ?? createDefaultAmbientPreferences(),
+    [syncState.preferences.ambient],
+  );
+
+  const isMainVethathiriPlaying = Boolean(
+    activePlayback && isVethathiriItem(activePlayback.item) && isPlaybackActive,
+  );
+
   const handleSignIn = useCallback(async () => {
     const session = await signInWithGoogle();
     setAuthSession(session);
@@ -571,11 +579,14 @@ export function App() {
             />
           )}
 
-          {activeTab === 'music' && (
-            <MusicPage
-              onPlayTrack={handlePlayTrack}
-              onPlayLocalTrack={handlePlayLocalTrack}
-              onOpenPack={setSelectedPack}
+          {activeTab === 'ambient' && (
+            <AmbientPage
+              ambientPrefs={ambientPrefs}
+              offlineMap={offlineMap}
+              isMainVethathiriPlaying={isMainVethathiriPlaying}
+              onUpdateAmbientPrefs={handleUpdateAmbientPreferences}
+              onDownloadTrack={handleDownloadTrack}
+              onRemoveTrackOffline={handleRemoveTrackOffline}
             />
           )}
 
@@ -674,6 +685,8 @@ export function App() {
         onDownloadTrack={handleDownloadTrack}
         onRemoveTrackOffline={handleRemoveTrackOffline}
         onPlaybackActiveChange={setIsPlaybackActive}
+        ambientPrefs={ambientPrefs}
+        onUpdateAmbientPrefs={handleUpdateAmbientPreferences}
       />
     </div>
   );

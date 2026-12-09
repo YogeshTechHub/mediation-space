@@ -44,6 +44,11 @@ import { SleepPage } from '../src/pages/SleepPage';
 import { TodayPage } from '../src/pages/TodayPage';
 import { VethathiriPage } from '../src/pages/VethathiriPage';
 import { AudioPlayer } from '../src/components/AudioPlayer';
+import { AMBIENT_SOUNDS } from '../src/data/ambientCatalog';
+import {
+  createDefaultAmbientPreferences,
+  updateAmbientPreferences,
+} from '../src/services/syncStore';
 import type { CatalogSection } from '../src/types/catalog';
 
 function createMockLocalStorage() {
@@ -1146,6 +1151,166 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
         setPlaybackState(null);
       });
       expect(container.textContent).toBe('');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.window.close();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+        prevEnv;
+    }
+  });
+
+  it('ambient catalog and syncStore persist volumes, show/hide, meander, and saved mixes', () => {
+    expect(AMBIENT_SOUNDS).toHaveLength(6);
+    expect(AMBIENT_SOUNDS.map((s) => s.icon)).toEqual([
+      'rain',
+      'fire',
+      'waves',
+      'thunder',
+      'singing_bowl',
+      'forest_birds',
+    ]);
+    for (const s of AMBIENT_SOUNDS) {
+      expect(s.track.driveFileId.length).toBeGreaterThan(10);
+    }
+
+    const updated = updateAmbientPreferences({
+      volumes: { 'ambient-rain': 72, 'ambient-singing-bowl': 55 },
+      vethathiriActiveIds: ['ambient-rain', 'ambient-singing-bowl'],
+      vethathiriHiddenIds: ['ambient-thunder'],
+      meanderEnabled: true,
+      savedMixes: [
+        {
+          id: 'mix-1',
+          name: 'Evening Rain',
+          activeIds: ['ambient-rain'],
+          volumes: { 'ambient-rain': 72 },
+        },
+      ],
+    });
+
+    const loaded = loadLocalSyncState();
+    expect(updated.preferences.ambient?.meanderEnabled).toBe(true);
+    expect(loaded.preferences.ambient?.volumes['ambient-rain']).toBe(72);
+    expect(loaded.preferences.ambient?.vethathiriActiveIds).toEqual([
+      'ambient-rain',
+      'ambient-singing-bowl',
+    ]);
+    expect(loaded.preferences.ambient?.vethathiriHiddenIds).toEqual([
+      'ambient-thunder',
+    ]);
+    expect(loaded.preferences.ambient?.savedMixes).toHaveLength(1);
+  });
+
+  it('AudioPlayer renders ambient bar only for Vethathiri and only shows downloaded non-hidden sounds', async () => {
+    const vethItem = catalog.sections.vethathiri[0];
+    const vethTrack = vethItem.tracks[0];
+    const generalItem = getGeneralLibraryItems()[0];
+    const generalTrack = generalItem.tracks[0];
+
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: 'http://localhost/',
+    });
+    const prevEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.window.document);
+    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
+    vi.stubGlobal('Event', dom.window.Event);
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(dom.window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+    const offlineMap = {
+      'ambient-rain': {
+        trackId: 'ambient-rain',
+        driveFileId: AMBIENT_SOUNDS[0].track.driveFileId,
+        fileName: 'ambient-rain.ogg',
+        mimeType: 'audio/ogg',
+        status: 'downloaded' as const,
+      },
+      'ambient-singing-bowl': {
+        trackId: 'ambient-singing-bowl',
+        driveFileId: AMBIENT_SOUNDS[4].track.driveFileId,
+        fileName: 'ambient-singing-bowl.ogg',
+        mimeType: 'audio/ogg',
+        status: 'downloaded' as const,
+      },
+    };
+    const ambientPrefs = {
+      ...createDefaultAmbientPreferences(),
+      vethathiriHiddenIds: ['ambient-singing-bowl'],
+    };
+
+    try {
+      // 1. General library track: ambient bar MUST NOT render
+      await act(async () => {
+        root.render(
+          createElement(AudioPlayer, {
+            playback: { track: generalTrack, item: generalItem },
+            driveAccessToken: null,
+            completedTrackIds: [],
+            offlineMap,
+            defaultNightMode: false,
+            reducedMotion: false,
+            playbackMode: 'off',
+            onChangePlaybackMode: vi.fn(),
+            sleepTimerStopAtMs: null,
+            sleepTimerRemainingSeconds: null,
+            onClearSleepTimer: vi.fn(),
+            isExpanded: true,
+            onExpandedChange: vi.fn(),
+            onClose: vi.fn(),
+            onSelectTrack: vi.fn(),
+            onMarkComplete: vi.fn(),
+            onSaveResume: vi.fn(),
+            onDownloadTrack: vi.fn(async () => {}),
+            onRemoveTrackOffline: vi.fn(async () => {}),
+            ambientPrefs,
+            onUpdateAmbientPrefs: vi.fn(),
+          }),
+        );
+      });
+      expect(container.querySelector('[data-vethathiri-ambient-bar="true"]')).toBeNull();
+
+      // 2. Vethathiri track: ambient bar renders Rain (downloaded & visible), hides Singing Bowl (hidden)
+      await act(async () => {
+        root.render(
+          createElement(AudioPlayer, {
+            playback: { track: vethTrack, item: vethItem },
+            driveAccessToken: null,
+            completedTrackIds: [],
+            offlineMap,
+            defaultNightMode: false,
+            reducedMotion: false,
+            playbackMode: 'off',
+            onChangePlaybackMode: vi.fn(),
+            sleepTimerStopAtMs: null,
+            sleepTimerRemainingSeconds: null,
+            onClearSleepTimer: vi.fn(),
+            isExpanded: true,
+            onExpandedChange: vi.fn(),
+            onClose: vi.fn(),
+            onSelectTrack: vi.fn(),
+            onMarkComplete: vi.fn(),
+            onSaveResume: vi.fn(),
+            onDownloadTrack: vi.fn(async () => {}),
+            onRemoveTrackOffline: vi.fn(async () => {}),
+            ambientPrefs,
+            onUpdateAmbientPrefs: vi.fn(),
+          }),
+        );
+      });
+      const bar = container.querySelector('[data-vethathiri-ambient-bar="true"]');
+      expect(bar).not.toBeNull();
+      expect(bar!.querySelector('button[aria-label*="Rain"]')).not.toBeNull();
+      expect(bar!.querySelector('button[aria-label*="Singing Bowl"]')).toBeNull();
+      expect(bar!.querySelector('button[aria-label*="Thunder"]')).toBeNull();
     } finally {
       await act(async () => {
         root.unmount();

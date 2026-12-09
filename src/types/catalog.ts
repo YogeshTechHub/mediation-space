@@ -81,6 +81,32 @@ export type PlaybackMode = 'off' | 'play_next' | 'repeat_track' | 'repeat_queue'
 
 export type TodayTimeGroup = 'day' | 'night';
 
+export type AmbientIconKey =
+  | 'rain'
+  | 'fire'
+  | 'waves'
+  | 'thunder'
+  | 'singing_bowl'
+  | 'forest_birds'
+  | 'custom';
+
+export interface AmbientMixPreset {
+  id: string;
+  name: string;
+  volumes: Record<string, number>;
+  activeIds: string[];
+  createdAt?: string;
+}
+
+export interface AmbientPreferences {
+  volumes: Record<string, number>;
+  ambientActiveIds: string[];
+  vethathiriActiveIds: string[];
+  vethathiriHiddenIds: string[];
+  meanderEnabled: boolean;
+  savedMixes: AmbientMixPreset[];
+}
+
 export interface UserPreferences {
   theme: ThemeMode;
   reminderEnabled: boolean;
@@ -89,6 +115,7 @@ export interface UserPreferences {
   autoSleepNightMode: boolean;
   reducedMotion: boolean;
   playbackMode: PlaybackMode;
+  ambient?: AmbientPreferences;
 }
 
 export interface SessionProgress {

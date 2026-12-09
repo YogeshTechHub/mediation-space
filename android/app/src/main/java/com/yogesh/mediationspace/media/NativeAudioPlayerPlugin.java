@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(
@@ -327,6 +328,32 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
             return;
         }
         requestPermissionForAlias(NOTIFICATION_ALIAS, call, "notificationPermissionCallback");
+    }
+
+    @PluginMethod
+    public void setAmbientLayers(PluginCall call) {
+        com.getcapacitor.JSArray layersArray = call.getArray("layers");
+        boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
+        boolean syncWithMain = Boolean.TRUE.equals(call.getBoolean("syncWithMain", false));
+
+        List<MediationMediaService.AmbientLayerSpec> specs = new ArrayList<>();
+        if (layersArray != null) {
+            for (int i = 0; i < layersArray.length(); i++) {
+                JSONObject item = layersArray.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "").trim();
+                String url = item.optString("url", "").trim();
+                double vol = item.optDouble("volume", 0.4);
+                if (!id.isEmpty() && !url.isEmpty()) {
+                    specs.add(new MediationMediaService.AmbientLayerSpec(id, url, (float) vol));
+                }
+            }
+        }
+
+        runWithService(service -> {
+            service.setAmbientLayers(specs, playing, syncWithMain);
+            call.resolve(okResult());
+        });
     }
 
     @PermissionCallback

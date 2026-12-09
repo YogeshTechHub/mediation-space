@@ -1,5 +1,6 @@
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import type {
+  AmbientPreferences,
   CatalogItem,
   CatalogTrack,
   PlaybackMode,
@@ -12,6 +13,7 @@ import type {
   UserPreferences,
   VethathiriSyncState,
 } from '../types/catalog';
+import { getAmbientDefaultVolumes } from '../data/ambientCatalog';
 import {
   catalog,
   findPackByTrackId,
@@ -37,6 +39,52 @@ const VALID_PLAYBACK_MODES = new Set<PlaybackMode>([
   'repeat_queue',
 ]);
 
+export function createDefaultAmbientPreferences(): AmbientPreferences {
+  return {
+    volumes: getAmbientDefaultVolumes(),
+    ambientActiveIds: [],
+    vethathiriActiveIds: [],
+    vethathiriHiddenIds: [],
+    meanderEnabled: false,
+    savedMixes: [],
+  };
+}
+
+function normalizeAmbientPreferences(
+  raw?: Partial<AmbientPreferences> | null,
+): AmbientPreferences {
+  const defaults = createDefaultAmbientPreferences();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  const volumes: Record<string, number> = { ...defaults.volumes };
+  if (raw.volumes && typeof raw.volumes === 'object') {
+    for (const [id, val] of Object.entries(raw.volumes)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        volumes[id] = Math.max(0, Math.min(100, Math.round(val)));
+      }
+    }
+  }
+
+  return {
+    volumes,
+    ambientActiveIds: Array.isArray(raw.ambientActiveIds)
+      ? Array.from(new Set(raw.ambientActiveIds.filter((id) => typeof id === 'string' && id)))
+      : defaults.ambientActiveIds,
+    vethathiriActiveIds: Array.isArray(raw.vethathiriActiveIds)
+      ? Array.from(new Set(raw.vethathiriActiveIds.filter((id) => typeof id === 'string' && id)))
+      : defaults.vethathiriActiveIds,
+    vethathiriHiddenIds: Array.isArray(raw.vethathiriHiddenIds)
+      ? Array.from(new Set(raw.vethathiriHiddenIds.filter((id) => typeof id === 'string' && id)))
+      : defaults.vethathiriHiddenIds,
+    meanderEnabled: Boolean(raw.meanderEnabled),
+    savedMixes: Array.isArray(raw.savedMixes)
+      ? raw.savedMixes.filter(
+          (m) => m && typeof m.id === 'string' && typeof m.name === 'string' && m.volumes,
+        )
+      : [],
+  };
+}
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: 'light',
   reminderEnabled: false,
@@ -45,6 +93,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoSleepNightMode: true,
   reducedMotion: false,
   playbackMode: 'off',
+  ambient: createDefaultAmbientPreferences(),
 };
 
 export const DEFAULT_STREAKS: StreakData = {
@@ -210,6 +259,7 @@ function normalizeAndMigrateSyncState(raw: Partial<SyncState> | null | undefined
     ...defaults.preferences,
     ...rawPrefs,
     playbackMode,
+    ambient: normalizeAmbientPreferences(rawPrefs.ambient),
   };
 
   const rawCompleted = Array.isArray(raw.completedTrackIds) ? raw.completedTrackIds : [];
@@ -567,10 +617,21 @@ export async function syncWithFirestore(uid: string): Promise<SyncState> {
     completedDates: mergedDates,
   };
 
+  const mergedAmbient = local.pendingSync
+    ? normalizeAmbientPreferences(local.preferences.ambient)
+    : normalizeAmbientPreferences(
+        remote.preferences.ambient ?? local.preferences.ambient,
+      );
+
   const merged = normalizeAndMigrateSyncState({
     preferences: local.pendingSync
-      ? local.preferences
-      : { ...DEFAULT_PREFERENCES, ...remote.preferences, ...local.preferences },
+      ? { ...local.preferences, ambient: mergedAmbient }
+      : {
+          ...DEFAULT_PREFERENCES,
+          ...remote.preferences,
+          ...local.preferences,
+          ambient: mergedAmbient,
+        },
     streaks: mergedStreaks,
     completedTrackIds: mergedCompletedIds,
     resumePositions: mergedResumePositions,
@@ -611,6 +672,19 @@ export function updatePreferences(
   const saved = saveLocalSyncState(next);
   scheduleRemoteSync(uid, saved);
   return saved;
+}
+
+export function updateAmbientPreferences(
+  partial: Partial<AmbientPreferences>,
+  uid?: string | null,
+): SyncState {
+  const current = loadLocalSyncState();
+  const prevAmbient = normalizeAmbientPreferences(current.preferences.ambient);
+  const nextAmbient = normalizeAmbientPreferences({
+    ...prevAmbient,
+    ...partial,
+  });
+  return updatePreferences({ ambient: nextAmbient }, uid);
 }
 
 export function saveResumePosition(

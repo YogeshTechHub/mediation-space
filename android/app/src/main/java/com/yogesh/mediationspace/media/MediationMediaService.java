@@ -68,6 +68,18 @@ public class MediationMediaService extends MediaSessionService {
         void onSleepTimerEnded();
     }
 
+    public static final class AmbientLayerSpec {
+        public final String id;
+        public final String url;
+        public final float volume;
+
+        public AmbientLayerSpec(@NonNull String id, @NonNull String url, float volume) {
+            this.id = id;
+            this.url = url;
+            this.volume = Math.max(0.0f, Math.min(1.0f, volume));
+        }
+    }
+
     public static final class PlaybackSnapshot {
         public final boolean isPlaying;
         public final double positionSeconds;
@@ -134,6 +146,13 @@ public class MediationMediaService extends MediaSessionService {
     private float playbackVolume = 1.0f;
     private float currentTimerVolumeFactor = 1.0f;
     private int lastEmittedTimerRemainingSec = -1;
+
+    // Multi-channel gapless ambient loop pool (used during Vethathiri playback or standalone Ambient tab)
+    private final Map<String, ExoPlayer> ambientPlayers = new HashMap<>();
+    private final Map<String, String> ambientLayerUrls = new HashMap<>();
+    private final Map<String, Float> ambientLayerVolumes = new HashMap<>();
+    private boolean ambientSyncWithMain = false;
+    private boolean ambientStandalonePlaying = false;
 
     private final Runnable positionUpdateRunnable = new Runnable() {
         @Override
@@ -305,6 +324,7 @@ public class MediationMediaService extends MediaSessionService {
             exoPlayer.release();
             exoPlayer = null;
         }
+        releaseAllAmbientPlayers();
         super.onDestroy();
     }
 
@@ -465,6 +485,9 @@ public class MediationMediaService extends MediaSessionService {
             exoPlayer.clearMediaItems();
             applyEffectiveVolume();
         }
+        if (ambientSyncWithMain) {
+            syncAmbientPlaybackState(false);
+        }
         isClosingOrSwitching = false;
 
         emitStateChangeIfChanged(false, null, reason);
@@ -551,6 +574,9 @@ public class MediationMediaService extends MediaSessionService {
                 exoPlayer.setPlayWhenReady(false);
             }
             applyEffectiveVolume();
+        }
+        if (ambientSyncWithMain) {
+            syncAmbientPlaybackState(false);
         }
         emitStateChangeIfChanged(false, currentTrackId, reason);
         emitTimeUpdate();
@@ -705,10 +731,15 @@ public class MediationMediaService extends MediaSessionService {
                 abandonAudioFocus();
                 currentPauseReason = "timer";
                 exoPlayer.pause();
+                syncAmbientPlaybackState(false);
                 emitStateChangeIfChanged(false, currentTrackId, "timer");
                 emitTimeUpdate();
             }
             applyEffectiveVolume();
+        }
+        if (ambientStandalonePlaying) {
+            ambientStandalonePlaying = false;
+            syncAmbientPlaybackState(false);
         }
 
         if (serviceListener != null) {
@@ -734,11 +765,96 @@ public class MediationMediaService extends MediaSessionService {
     }
 
     private void applyEffectiveVolume() {
-        if (exoPlayer == null) {
-            return;
-        }
         float duckFactor = isDucked ? DUCK_VOLUME : 1.0f;
-        exoPlayer.setVolume(Math.max(0.0f, Math.min(1.0f, playbackVolume * currentTimerVolumeFactor * duckFactor)));
+        if (exoPlayer != null) {
+            exoPlayer.setVolume(Math.max(0.0f, Math.min(1.0f, playbackVolume * currentTimerVolumeFactor * duckFactor)));
+        }
+        for (Map.Entry<String, ExoPlayer> entry : ambientPlayers.entrySet()) {
+            Float baseVol = ambientLayerVolumes.get(entry.getKey());
+            float v = baseVol != null ? baseVol : 0.4f;
+            entry.getValue().setVolume(Math.max(0.0f, Math.min(1.0f, v * currentTimerVolumeFactor * duckFactor)));
+        }
+    }
+
+    public void setAmbientLayers(
+        @NonNull java.util.List<AmbientLayerSpec> layers,
+        boolean shouldPlay,
+        boolean syncWithMain
+    ) {
+        ambientSyncWithMain = syncWithMain;
+        ambientStandalonePlaying = !syncWithMain && shouldPlay;
+
+        java.util.Set<String> desiredIds = new java.util.HashSet<>();
+        for (AmbientLayerSpec spec : layers) {
+            desiredIds.add(spec.id);
+        }
+
+        // Release any ambient players no longer in the active set
+        java.util.Iterator<Map.Entry<String, ExoPlayer>> it = ambientPlayers.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, ExoPlayer> entry = it.next();
+            if (!desiredIds.contains(entry.getKey())) {
+                entry.getValue().stop();
+                entry.getValue().release();
+                ambientLayerUrls.remove(entry.getKey());
+                ambientLayerVolumes.remove(entry.getKey());
+                it.remove();
+            }
+        }
+
+        float duckFactor = isDucked ? DUCK_VOLUME : 1.0f;
+        for (AmbientLayerSpec spec : layers) {
+            ambientLayerVolumes.put(spec.id, spec.volume);
+            ExoPlayer player = ambientPlayers.get(spec.id);
+            String existingUrl = ambientLayerUrls.get(spec.id);
+
+            if (player == null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build();
+                player = new ExoPlayer.Builder(this)
+                    .setAudioAttributes(attrs, false)
+                    .build();
+                player.setRepeatMode(Player.REPEAT_MODE_ONE);
+                ambientPlayers.put(spec.id, player);
+            }
+
+            if (!spec.url.equals(existingUrl)) {
+                ambientLayerUrls.put(spec.id, spec.url);
+                player.setMediaSource(buildMediaSource(spec.url, null, spec.id, null));
+                player.prepare();
+            }
+
+            player.setVolume(Math.max(0.0f, Math.min(1.0f, spec.volume * currentTimerVolumeFactor * duckFactor)));
+        }
+
+        boolean effectivePlay = shouldPlay && (!syncWithMain || (exoPlayer != null && exoPlayer.isPlaying()));
+        syncAmbientPlaybackState(effectivePlay);
+    }
+
+    private void syncAmbientPlaybackState(boolean play) {
+        for (ExoPlayer player : ambientPlayers.values()) {
+            if (play) {
+                if (!player.isPlaying()) {
+                    player.play();
+                }
+            } else {
+                if (player.isPlaying() || player.getPlayWhenReady()) {
+                    player.pause();
+                }
+            }
+        }
+    }
+
+    private void releaseAllAmbientPlayers() {
+        for (ExoPlayer player : ambientPlayers.values()) {
+            player.stop();
+            player.release();
+        }
+        ambientPlayers.clear();
+        ambientLayerUrls.clear();
+        ambientLayerVolumes.clear();
     }
 
     private void startPositionUpdates() {
@@ -795,6 +911,9 @@ public class MediationMediaService extends MediaSessionService {
                 currentPauseReason = null;
                 registerNoisyReceiver();
                 startPositionUpdates();
+                if (ambientSyncWithMain) {
+                    syncAmbientPlaybackState(true);
+                }
                 emitStateChangeIfChanged(true, currentTrackId, null);
                 emitTimeUpdate();
             } else {
@@ -828,6 +947,9 @@ public class MediationMediaService extends MediaSessionService {
                 unregisterNoisyReceiver();
                 abandonAudioFocus();
                 currentPauseReason = "ended";
+                if (ambientSyncWithMain) {
+                    syncAmbientPlaybackState(false);
+                }
                 emitTimeUpdate();
                 emitStateChangeIfChanged(false, currentTrackId, "ended");
                 if (serviceListener != null) {
