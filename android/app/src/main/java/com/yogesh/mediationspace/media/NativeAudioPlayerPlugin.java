@@ -181,6 +181,19 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
     }
 
     @PluginMethod
+    public void setPlaybackSpeed(PluginCall call) {
+        Double rate = call.getDouble("rate");
+        if (rate == null || rate < 0.5 || rate > 2.5) {
+            call.reject("Playback speed rate must be between 0.5 and 2.5");
+            return;
+        }
+        runWithService(service -> {
+            service.setPlaybackSpeed(rate.floatValue());
+            call.resolve(okResult());
+        });
+    }
+
+    @PluginMethod
     public void pause(PluginCall call) {
         runWithService(service -> {
             service.pauseFromUser();

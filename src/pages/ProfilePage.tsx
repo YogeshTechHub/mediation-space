@@ -32,7 +32,6 @@ import type {
 import type { AuthSession } from '../services/firebase';
 import {
   useCatalog,
-  formatBytes,
   getGeneralLibraryItems,
   getPackProgress,
 } from '../data/catalog';
@@ -126,10 +125,6 @@ export function ProfilePage({
   const downloadedTracks = useMemo(
     () => Object.values(offlineMap).filter((r) => r.status === 'downloaded'),
     [offlineMap],
-  );
-  const totalOfflineBytes = useMemo(
-    () => downloadedTracks.reduce((sum, r) => sum + (r.sizeBytes ?? 0), 0),
-    [downloadedTracks],
   );
 
   const generalLibraryItems = useMemo(() => getGeneralLibraryItems(), [catalog]);
@@ -438,7 +433,7 @@ export function ProfilePage({
             <div>
               <h3 className="text-base font-bold">Offline Storage</h3>
               <p className="text-xs text-stone-500 dark:text-slate-400">
-                {downloadedTracks.length} cached tracks • {formatBytes(totalOfflineBytes)}
+                {downloadedTracks.length} cached tracks
               </p>
             </div>
           </div>
@@ -468,9 +463,6 @@ export function ProfilePage({
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">{rec.fileName}</p>
-                  <p className="text-[11px] text-stone-500 dark:text-slate-400">
-                    {formatBytes(rec.sizeBytes)}
-                  </p>
                 </div>
                 <button
                   type="button"

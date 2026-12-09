@@ -12,6 +12,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Gauge,
   Heart,
   ListOrdered,
   Loader2,
@@ -33,7 +34,6 @@ import {
   Sun,
   Timer,
   Trash2,
-  UserCheck,
   Volume2,
   X,
 } from 'lucide-react';
@@ -60,6 +60,7 @@ import {
   isVideoTrack,
 } from '../data/catalog';
 import { BreathingOrb } from './BreathingOrb';
+import { SacredAuraMandala } from './SacredAuraMandala';
 import { PlaybackVolume } from './PlaybackVolume';
 import { AmbientIcon } from './AmbientIcon';
 import { AMBIENT_SOUNDS } from '../data/ambientCatalog';
@@ -353,6 +354,8 @@ export function AudioPlayer({
   const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
   const [editingBookmarkLabel, setEditingBookmarkLabel] = useState('');
   const [showAmbientSettings, setShowAmbientSettings] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [showSpeedPicker, setShowSpeedPicker] = useState(false);
   const wasVethathiriAmbientPlayingRef = useRef(false);
 
   const isVethathiriPlayback = Boolean(playback && isVethathiriItem(playback.item));
@@ -366,6 +369,17 @@ export function AudioPlayer({
       volumePercent: ambientPrefs.volumes[s.id] ?? s.defaultVolume,
     }));
   }, [isVethathiriPlayback, ambientPrefs, offlineMap]);
+
+  // Sync Vethathiri-only playback speed to web <audio> and Android NativeAudioPlayer
+  useEffect(() => {
+    const effectiveRate = isVethathiriPlayback ? playbackSpeed : 1;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = effectiveRate;
+    }
+    if (Capacitor.isNativePlatform() && isVethathiriPlayback) {
+      void NativeAudioPlayer.setPlaybackSpeed({ rate: effectiveRate }).catch(() => {});
+    }
+  }, [isVethathiriPlayback, playbackSpeed, mediaUrl]);
 
   useEffect(() => {
     const shouldPlay = Boolean(
@@ -1707,7 +1721,7 @@ export function AudioPlayer({
 
           {/* Centerpiece: Scrollable cleanly without overlapping headers or controls */}
           <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-2 flex flex-col">
-            <div className="my-auto flex flex-col items-center py-2 w-full max-w-2xl mx-auto">
+            <div className="flex flex-col items-center pt-1 pb-4 w-full max-w-2xl mx-auto">
               {isVideo ? (
                 isLoading ? (
                   <div className="w-full max-w-2xl aspect-video max-h-[46dvh] rounded-3xl overflow-hidden bg-slate-900/95 border border-slate-700/80 shadow-xl flex flex-col items-center justify-center p-6 text-center text-slate-100">
@@ -1780,6 +1794,13 @@ export function AudioPlayer({
                     )}
                   </div>
                 )
+              ) : isVethathiri ? (
+                <SacredAuraMandala
+                  isPlaying={isPlaying}
+                  nightMode={playerNightMode}
+                  reducedMotion={reducedMotion}
+                  accentColor={item.colorPalette.primary}
+                />
               ) : (
                 <BreathingOrb
                   isPlaying={isPlaying}
@@ -1840,6 +1861,21 @@ export function AudioPlayer({
                     </span>
                   )}
 
+                  {isVethathiri && track.recommendedTiming && (
+                    <span
+                      title={`Best time: ${track.recommendedTiming}`}
+                      aria-label={`Best time: ${track.recommendedTiming}`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium ${
+                        playerNightMode
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/25'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{track.recommendedTiming}</span>
+                    </span>
+                  )}
+
                   {effectivePlaybackMode !== 'off' && (
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium ${
@@ -1880,39 +1916,6 @@ export function AudioPlayer({
                   >
                     {pauseReasonLabel}
                   </p>
-                )}
-
-                {(track.recommendedTiming || track.posture) && (
-                  <div
-                    className={`mt-3 text-left rounded-2xl p-3 text-xs space-y-1.5 border ${
-                      playerNightMode
-                        ? 'bg-slate-900/80 border-slate-700 text-slate-200'
-                        : 'bg-white/85 dark:bg-slate-900/70 border-stone-200 dark:border-slate-700 text-stone-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {track.recommendedTiming && (
-                      <p className="flex items-start gap-1.5">
-                        <Clock
-                          className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          <strong>Best Time:</strong> {track.recommendedTiming}
-                        </span>
-                      </p>
-                    )}
-                    {track.posture && (
-                      <p className="flex items-start gap-1.5">
-                        <UserCheck
-                          className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          <strong>Posture:</strong> {track.posture}
-                        </span>
-                      </p>
-                    )}
-                  </div>
                 )}
 
                 {/* Playback Error Recovery Banner */}
@@ -2584,6 +2587,7 @@ export function AudioPlayer({
                     onClick={() => onChangePlaybackMode(opt.mode)}
                     aria-pressed={selected}
                     aria-label={opt.label}
+                    title={opt.label}
                     className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${
                       selected
                         ? playerNightMode
@@ -2594,8 +2598,8 @@ export function AudioPlayer({
                           : 'text-stone-700 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
                     }`}
                   >
-                    <PlaybackModeIcon mode={opt.mode} className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{opt.label}</span>
+                    <PlaybackModeIcon mode={opt.mode} className="w-4 h-4 shrink-0" />
+                    {!isVethathiri && <span className="truncate">{opt.label}</span>}
                   </button>
                 );
               })}
@@ -2638,20 +2642,80 @@ export function AudioPlayer({
               </div>
             )}
 
-            {/* Bottom Actions: Vethathiri Start from beginning, Sleep Timer, Mark Complete, Offline Download */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            {/* Vethathiri Playback Speed Quick Picker */}
+            {isVethathiri && showSpeedPicker && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-1.5 p-2 rounded-2xl border ${
+                  playerNightMode
+                    ? 'bg-slate-900/90 border-slate-700'
+                    : 'bg-white/85 dark:bg-slate-900/75 border-stone-200 dark:border-slate-700'
+                }`}
+              >
+                {[0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => {
+                      setPlaybackSpeed(rate);
+                      setShowSpeedPicker(false);
+                    }}
+                    className={`flex-1 min-w-[48px] min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      playbackSpeed === rate
+                        ? playerNightMode
+                          ? 'bg-indigo-500 text-white'
+                          : 'bg-brand-orange text-white'
+                        : playerNightMode
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200 hover:bg-stone-200'
+                    }`}
+                  >
+                    {rate}×
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Bottom Actions: Floating icon pills for Vethathiri, labelled pills for general */}
+            <div
+              className={`flex flex-wrap items-center ${
+                isVethathiri ? 'justify-center gap-3' : 'gap-2'
+              } pt-1`}
+            >
               {isVethathiri && (
                 <button
                   type="button"
                   onClick={handleStartFromBeginning}
-                  className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                  aria-label="Start from beginning"
+                  title="Start from beginning"
+                  className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] py-2 px-3 rounded-full text-xs font-semibold border shadow-sm transition-transform active:scale-95 ${
                     playerNightMode
                       ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
                       : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
                   }`}
                 >
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                  <span>Start from beginning</span>
+                </button>
+              )}
+
+              {isVethathiri && (
+                <button
+                  type="button"
+                  onClick={() => setShowSpeedPicker((prev) => !prev)}
+                  aria-expanded={showSpeedPicker}
+                  aria-label={`Playback speed ${playbackSpeed}x`}
+                  title={`Playback speed (${playbackSpeed}×)`}
+                  className={`flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] py-2 px-3 rounded-full text-xs font-semibold border shadow-sm transition-transform active:scale-95 ${
+                    playbackSpeed !== 1
+                      ? playerNightMode
+                        ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-brand-orange/50 bg-brand-orange/15 text-brand-orange'
+                      : playerNightMode
+                        ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                        : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                  }`}
+                >
+                  <Gauge className="w-4 h-4" aria-hidden="true" />
+                  <span>{playbackSpeed}×</span>
                 </button>
               )}
 
@@ -2671,7 +2735,10 @@ export function AudioPlayer({
                       ? `Sleep timer: ${formatCountdown(sleepTimerRemainingSeconds)} remaining`
                       : 'Set sleep timer'
                   }
-                  className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                  title="Sleep Timer"
+                  className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] py-2 px-3.5 ${
+                    isVethathiri ? 'rounded-full' : 'rounded-2xl'
+                  } text-xs font-semibold border shadow-sm transition-colors ${
                     hasSleepTimer
                       ? playerNightMode
                         ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
@@ -2682,11 +2749,13 @@ export function AudioPlayer({
                   }`}
                 >
                   <Timer className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {hasSleepTimer && sleepTimerRemainingSeconds !== null
-                      ? formatCountdown(sleepTimerRemainingSeconds)
-                      : 'Sleep Timer'}
-                  </span>
+                  {(!isVethathiri || (hasSleepTimer && sleepTimerRemainingSeconds !== null)) && (
+                    <span>
+                      {hasSleepTimer && sleepTimerRemainingSeconds !== null
+                        ? formatCountdown(sleepTimerRemainingSeconds)
+                        : 'Sleep Timer'}
+                    </span>
+                  )}
                 </button>
               )}
 
@@ -2729,7 +2798,17 @@ export function AudioPlayer({
                   type="button"
                   onClick={() => void handleDownloadToggle()}
                   disabled={isOfflineSaving}
-                  className={`flex-1 min-w-[130px] flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-3.5 rounded-2xl text-xs font-semibold border transition-colors ${
+                  aria-label={
+                    isDownloaded
+                      ? 'Saved Offline'
+                      : offlineStatus === 'error'
+                        ? 'Retry Save'
+                        : 'Save Offline'
+                  }
+                  title={isDownloaded ? 'Saved Offline' : 'Save Offline'}
+                  className={`${
+                    isVethathiri ? 'min-w-[44px] rounded-full px-3.5' : 'flex-1 min-w-[130px] rounded-2xl px-3.5'
+                  } flex items-center justify-center gap-1.5 min-h-[44px] py-2 text-xs font-semibold border shadow-sm transition-colors ${
                     isDownloaded
                       ? playerNightMode
                         ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
@@ -2752,17 +2831,19 @@ export function AudioPlayer({
                   ) : (
                     <Download className="w-4 h-4" aria-hidden="true" />
                   )}
-                  <span>
-                    {isOfflineSaving
-                      ? offlineProgressPercent !== undefined
-                        ? `Saving ${offlineProgressPercent}%`
-                        : 'Saving...'
-                      : isDownloaded
-                        ? 'Saved Offline'
-                        : offlineStatus === 'error'
-                          ? 'Retry Save'
-                          : 'Save Offline'}
-                  </span>
+                  {!isVethathiri && (
+                    <span>
+                      {isOfflineSaving
+                        ? offlineProgressPercent !== undefined
+                          ? `Saving ${offlineProgressPercent}%`
+                          : 'Saving...'
+                        : isDownloaded
+                          ? 'Saved Offline'
+                          : offlineStatus === 'error'
+                            ? 'Retry Save'
+                            : 'Save Offline'}
+                    </span>
+                  )}
                 </button>
               )}
             </div>

@@ -9,13 +9,11 @@ import {
   Download,
   Flower2,
   Heart,
-  History,
   Loader2,
   MoonStar,
   Play,
   Repeat,
   RotateCcw,
-  UserCheck,
 } from 'lucide-react';
 import vethathiriSketch from '../assets/vethathiri-sketch.png';
 import type {
@@ -28,7 +26,6 @@ import type {
 import type { PlayTrackOptions } from '../components/AudioPlayer';
 import {
   useCatalog,
-  formatBytes,
   formatTime,
   getTrackDisplayTitle,
 } from '../data/catalog';
@@ -123,30 +120,53 @@ interface LunarPhaseInfo {
   isPournami: boolean;
   isAmavasya: boolean;
   label: string | null;
+  daysToNewMoon: number;
+  daysToFullMoon: number;
 }
 
 function getLunarPhaseInfo(date: Date): LunarPhaseInfo {
   const diff = date.getTime() - NEW_MOON_EPOCH_MS;
+  const synodicDays = SYNODIC_MONTH_MS / (24 * 60 * 60 * 1000);
   const phase =
     (((diff % SYNODIC_MONTH_MS) + SYNODIC_MONTH_MS) % SYNODIC_MONTH_MS) /
     SYNODIC_MONTH_MS;
-  const dayThreshold = 1.2 / 29.53058867;
+  const dayThreshold = 1.2 / synodicDays;
 
-  if (Math.abs(phase - 0.5) <= dayThreshold) {
+  const isPournami = Math.abs(phase - 0.5) <= dayThreshold;
+  const isAmavasya = phase <= dayThreshold || phase >= 1 - dayThreshold;
+
+  const daysToFullMoon = isPournami
+    ? 0
+    : Math.max(1, Math.round(((0.5 - phase + 1) % 1) * synodicDays));
+  const daysToNewMoon = isAmavasya
+    ? 0
+    : Math.max(1, Math.round(((1 - phase) % 1) * synodicDays));
+
+  if (isPournami) {
     return {
       isPournami: true,
       isAmavasya: false,
       label: 'Pournami (Full Moon)',
+      daysToNewMoon,
+      daysToFullMoon: 0,
     };
   }
-  if (phase <= dayThreshold || phase >= 1 - dayThreshold) {
+  if (isAmavasya) {
     return {
       isPournami: false,
       isAmavasya: true,
       label: 'Amavasya (New Moon)',
+      daysToNewMoon: 0,
+      daysToFullMoon,
     };
   }
-  return { isPournami: false, isAmavasya: false, label: null };
+  return {
+    isPournami: false,
+    isAmavasya: false,
+    label: null,
+    daysToNewMoon,
+    daysToFullMoon,
+  };
 }
 
 function getTrackBadgeLabel(track: CatalogTrack): string {
@@ -200,25 +220,6 @@ export function VethathiriPage({
     () => new Set(vethathiriState?.favouriteTrackIds ?? []),
     [vethathiriState?.favouriteTrackIds],
   );
-
-  const favouriteTracks = useMemo(() => {
-    return (vethathiriState?.favouriteTrackIds ?? [])
-      .map((id) => trackById.get(id))
-      .filter((t): t is CatalogTrack => Boolean(t));
-  }, [vethathiriState?.favouriteTrackIds, trackById]);
-
-  const recentTracksList = useMemo(() => {
-    const seen = new Set<string>();
-    const result: Array<{ track: CatalogTrack; playedAt: string }> = [];
-    for (const rec of vethathiriState?.recentTracks ?? []) {
-      if (seen.has(rec.trackId)) continue;
-      const track = trackById.get(rec.trackId);
-      if (!track) continue;
-      seen.add(rec.trackId);
-      result.push({ track, playedAt: rec.playedAt });
-    }
-    return result;
-  }, [vethathiriState?.recentTracks, trackById]);
 
   const continueListening = useMemo<{
     track: CatalogTrack;
@@ -505,6 +506,68 @@ export function VethathiriPage({
           </div>
         </header>
 
+        {/* Lunar Entrance Banner: New Moon (Amavasya) & Full Moon (Pournami) Countdown + Recommendation */}
+        {(() => {
+          const panchaboothaTrack = tracks.find((t) => t.order === 7);
+          const isSpecialMoonDay =
+            nowContext.lunar.isAmavasya || nowContext.lunar.isPournami;
+          return (
+            <section
+              aria-label="Lunar Cycle Recommendation"
+              className={`rounded-2xl border p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 backdrop-blur-[1px] ${
+                isSpecialMoonDay
+                  ? 'bg-violet-500/12 dark:bg-violet-500/15 border-violet-400/50'
+                  : 'bg-white/90 dark:bg-brand-twilight/90 border-stone-200/80 dark:border-slate-800'
+              }`}
+            >
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/10 dark:bg-white/10 text-stone-800 dark:text-slate-100">
+                    <MoonStar className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                    <span>
+                      {nowContext.lunar.isAmavasya
+                        ? 'New Moon (Amavasya) Today'
+                        : `New Moon in ${nowContext.lunar.daysToNewMoon} ${
+                            nowContext.lunar.daysToNewMoon === 1 ? 'day' : 'days'
+                          }`}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                    <MoonStar className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {nowContext.lunar.isPournami
+                        ? 'Full Moon (Pournami) Today'
+                        : `Full Moon (Pournami) in ${nowContext.lunar.daysToFullMoon} ${
+                            nowContext.lunar.daysToFullMoon === 1 ? 'day' : 'days'
+                          }`}
+                    </span>
+                  </span>
+                </div>
+                <p className="text-xs text-stone-600 dark:text-slate-300">
+                  {isSpecialMoonDay
+                    ? 'Auspicious lunar day — practice Panchabootha Navagraha Thavam.'
+                    : 'Panchabootha Navagraha Thavam is recommended on New Moon & Pournami days.'}
+                </p>
+              </div>
+
+              {panchaboothaTrack && (
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(panchaboothaTrack, vethathiriItem)}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                    isSpecialMoonDay
+                      ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-sm'
+                      : 'bg-stone-100 hover:bg-stone-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-stone-800 dark:text-slate-100'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  <span>Panchabootha</span>
+                </button>
+              )}
+            </section>
+          );
+        })()}
+
         {/* Compact Continue Listening Card */}
         {continueListening && (
           <section
@@ -545,107 +608,7 @@ export function VethathiriPage({
           </section>
         )}
 
-        {/* Top 3 SKY Boxes: SKY Favourites, SKY Recently Played & Weekly SKY Schedule */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section
-            aria-label="Vethathiri Favourites"
-            className="rounded-2xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
-                <Heart className="w-4 h-4 text-rose-500" aria-hidden="true" />
-                <span>SKY Favourites</span>
-              </h2>
-              <span className="text-xs text-stone-500 dark:text-slate-400">
-                {favouriteTracks.length}
-              </span>
-            </div>
-
-            {favouriteTracks.length === 0 ? (
-              <p className="text-xs text-stone-500 dark:text-slate-400">
-                Tap the heart icon on any Vethathiri track to pin it here.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {favouriteTracks.map((track) => (
-                  <div
-                    key={track.id}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 pl-3 pr-1.5 py-1"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(track, vethathiriItem)}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-left hover:text-amber-700 dark:hover:text-amber-300"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
-                      <span className="truncate max-w-[180px]">
-                        {getTrackDisplayTitle(track)}
-                      </span>
-                    </button>
-                    {onToggleFavourite && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavourite(track.id)}
-                        aria-label={`Remove ${getTrackDisplayTitle(track)} from Vethathiri favourites`}
-                        aria-pressed={true}
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-                      >
-                        <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section
-            aria-label="Vethathiri Recently Played"
-            className="rounded-2xl bg-white/90 dark:bg-brand-twilight/90 backdrop-blur-[1px] border border-stone-200/80 dark:border-slate-800 p-4 shadow-sm space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
-                <History className="w-4 h-4 text-amber-600" aria-hidden="true" />
-                <span>SKY Recently Played</span>
-              </h2>
-              <span className="text-xs text-stone-500 dark:text-slate-400">
-                {recentTracksList.length}
-              </span>
-            </div>
-
-            {recentTracksList.length === 0 ? (
-              <p className="text-xs text-stone-500 dark:text-slate-400">
-                Your recent Vethathiri sessions will appear here for quick replay.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {recentTracksList.slice(0, 6).map(({ track }) => {
-                  const pos = resumePositions[track.id];
-                  const showResumeTime =
-                    Boolean(pos) && !pos.completed && pos.positionSeconds > 0;
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      onClick={() => onPlayTrack(track, vethathiriItem)}
-                      className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-stone-200/80 dark:border-slate-700 bg-brand-sand/70 dark:bg-slate-900/60 px-3 py-2 text-xs font-semibold hover:border-amber-500/50 transition-colors"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current text-amber-600 shrink-0" aria-hidden="true" />
-                      <span className="truncate max-w-[170px]">
-                        {getTrackDisplayTitle(track)}
-                      </span>
-                      {showResumeTime && (
-                        <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                          {formatTime(pos.positionSeconds)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
+        {/* Continue Listening sits directly above the audio track list */}
 
         {/* Weekly SKY Schedule & Practice Guidance */}
         <section
@@ -868,7 +831,6 @@ export function VethathiriPage({
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 dark:text-slate-400">
                             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                             {track.durationSeconds ? formatTime(track.durationSeconds) : '—'}
-                            {track.sizeBytes ? ` · ${formatBytes(track.sizeBytes)}` : ''}
                           </span>
 
                           {hasUnfinishedResume && (
@@ -927,23 +889,6 @@ export function VethathiriPage({
                               </div>
                             )}
                           </div>
-
-                          {track.posture && (
-                            <div className="p-2.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs flex items-start gap-2">
-                              <UserCheck
-                                className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5"
-                                aria-hidden="true"
-                              />
-                              <span>
-                                <strong className="text-stone-800 dark:text-slate-200">
-                                  Posture:{' '}
-                                </strong>
-                                <span className="text-stone-700 dark:text-slate-300">
-                                  {track.posture}
-                                </span>
-                              </span>
-                            </div>
-                          )}
 
                           {track.benefits && track.benefits.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">

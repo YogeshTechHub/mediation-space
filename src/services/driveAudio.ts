@@ -109,8 +109,20 @@ function buildDriveApiUrl(driveFileId: string, apiKey?: string): string {
   return apiKey ? `${base}&key=${encodeURIComponent(apiKey)}` : base;
 }
 
+const DEFAULT_DRIVE_PROXY_URL =
+  'https://ca-study-drive-proxy.yogeshsivakumar3297.workers.dev';
+
+function getDriveProxyBaseUrl(): string {
+  const configured = import.meta.env.VITE_DRIVE_PROXY_URL?.trim();
+  return (configured || DEFAULT_DRIVE_PROXY_URL).replace(/\/+$/, '');
+}
+
+function buildDriveProxyUrl(driveFileId: string): string {
+  return `${getDriveProxyBaseUrl()}?id=${encodeURIComponent(driveFileId)}`;
+}
+
 function buildPublicShareFallbackUrl(driveFileId: string): string {
-  return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveFileId)}`;
+  return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download`;
 }
 
 function buildPublicOrApiKeyUrl(driveFileId: string): string {
@@ -251,7 +263,17 @@ async function fetchDriveAudioBlob(
     }
   }
 
-  // 3. Fallback to public/shared Drive download link for multi-user access
+  // 2.5 Try Cloudflare Drive Proxy (same reliable CORS-free path as Study Audio Space)
+  try {
+    const proxyResponse = await fetch(buildDriveProxyUrl(driveFileId));
+    if (proxyResponse.ok && !isHtmlResponse(proxyResponse)) {
+      return await readResponseBlobWithProgress(proxyResponse, mimeType, report);
+    }
+  } catch {
+    // Fall through to direct usercontent download link
+  }
+
+  // 3. Fallback to public/shared Drive usercontent download link
   const publicResponse = await fetch(buildPublicShareFallbackUrl(driveFileId));
   if (!publicResponse.ok || isHtmlResponse(publicResponse)) {
     throw new Error(
@@ -473,7 +495,10 @@ export async function resolveNativePlaybackSource(
     }
   }
 
-  const fallbackUrl = buildPublicOrApiKeyUrl(track.driveFileId);
+  const fallbackUrl = Capacitor.isNativePlatform()
+    ? buildPublicShareFallbackUrl(track.driveFileId)
+    : buildDriveProxyUrl(track.driveFileId);
+  const proxyFallbackUrl = buildDriveProxyUrl(track.driveFileId);
   const token = driveAccessToken ?? getStoredDriveAccessToken();
   if (token) {
     const driveApiUrl = buildDriveApiUrl(track.driveFileId);
@@ -482,28 +507,28 @@ export async function resolveNativePlaybackSource(
       setStoredDriveAccessToken(null);
       return {
         url: fallbackUrl,
-        fallbackUrl,
+        fallbackUrl: proxyFallbackUrl,
         source: 'public',
       };
     }
     if (probe === 'html') {
       return {
         url: fallbackUrl,
-        fallbackUrl,
+        fallbackUrl: proxyFallbackUrl,
         source: 'public',
       };
     }
     return {
       url: driveApiUrl,
-      fallbackUrl,
+      fallbackUrl: proxyFallbackUrl,
       headers: { Authorization: `Bearer ${token}` },
       source: 'oauth',
     };
   }
 
   return {
-    url: fallbackUrl,
-    fallbackUrl,
+    url: buildPublicOrApiKeyUrl(track.driveFileId),
+    fallbackUrl: proxyFallbackUrl,
     source: 'public',
   };
 }
@@ -583,9 +608,11 @@ export async function resolveTrackAudioUrl(
     }
   }
 
-  // 4. Multi-user public/shared link fallback
+  // 4. Stream via Cloudflare Drive proxy on Web (CORS-safe) or API key/usercontent fallback
   return {
-    url: buildPublicOrApiKeyUrl(track.driveFileId),
+    url: Capacitor.isNativePlatform()
+      ? buildPublicOrApiKeyUrl(track.driveFileId)
+      : buildDriveProxyUrl(track.driveFileId),
     source: 'public',
   };
 }

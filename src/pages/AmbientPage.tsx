@@ -42,11 +42,6 @@ interface AmbientPageProps {
 
 const TIMER_OPTIONS = [0, 10, 15, 30, 45, 60];
 
-function formatBytesMb(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatCountdown(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -524,7 +519,7 @@ export function AmbientPage({
                       ? `${rec?.progressPercent ?? 0}%`
                       : isError
                         ? 'Retry'
-                        : formatBytesMb(sound.track.sizeBytes)}
+                        : 'Cloud'}
                 </span>
 
                 {isDownloaded && (
@@ -647,7 +642,7 @@ export function AmbientPage({
                   Delete {deleteTarget.title}?
                 </h3>
                 <p className="text-xs text-stone-500 dark:text-slate-400">
-                  Removes the offline file ({formatBytesMb(deleteTarget.track.sizeBytes)}) and hides it from Vethathiri until re-downloaded.
+                  Removes the offline file and hides it from Vethathiri until re-downloaded.
                 </p>
               </div>
             </div>

@@ -764,6 +764,14 @@ public class MediationMediaService extends MediaSessionService {
         applyEffectiveVolume();
     }
 
+    public void setPlaybackSpeed(float rate) {
+        if (exoPlayer == null) {
+            return;
+        }
+        float clamped = Math.max(0.5f, Math.min(2.5f, rate));
+        exoPlayer.setPlaybackSpeed(clamped);
+    }
+
     private void applyEffectiveVolume() {
         float duckFactor = isDucked ? DUCK_VOLUME : 1.0f;
         if (exoPlayer != null) {

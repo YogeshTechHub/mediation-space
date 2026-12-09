@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import type { CatalogItem, CatalogTrack, OfflineTrackRecord } from '../types/catalog';
 import {
-  formatBytes,
   getNextUncompletedTrack,
   getPackProgress,
   getTrackDisplayTitle,
@@ -305,7 +304,6 @@ export function PackDetailModal({
                         }`}
                       >
                         <span>{isVideo ? 'Animation (MP4)' : 'Audio (MP3)'}</span>
-                        {track.sizeBytes ? <span>• {formatBytes(track.sizeBytes)}</span> : null}
                         {isDownloaded ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                             • Offline

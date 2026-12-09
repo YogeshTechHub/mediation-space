@@ -61,6 +61,7 @@ export interface AmbientLayerPayload {
 export interface NativeAudioPlayerPlugin {
   playTrack(options: PlayNativeTrackOptions): Promise<{ ok: boolean }>;
   setVolume(options: { volume: number }): Promise<{ ok: boolean }>;
+  setPlaybackSpeed(options: { rate: number }): Promise<{ ok: boolean }>;
   pause(): Promise<{ ok: boolean }>;
   resume(): Promise<{ ok: boolean }>;
   stop(): Promise<{ ok: boolean }>;
@@ -111,6 +112,7 @@ const noopHandle: PluginListenerHandle = {
 const webFallback: NativeAudioPlayerPlugin = {
   playTrack: async () => ({ ok: false }),
   setVolume: async () => ({ ok: false }),
+  setPlaybackSpeed: async () => ({ ok: false }),
   pause: async () => ({ ok: false }),
   resume: async () => ({ ok: false }),
   stop: async () => ({ ok: false }),

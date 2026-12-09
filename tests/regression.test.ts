@@ -499,13 +499,16 @@ describe('Vethathiri separation, Body Relaxation, Start from beginning & Bookmar
         onRemoveTrackOffline: vi.fn(async () => {}),
       }),
     );
-    expect(vethPageHtml.indexOf('SKY Favourites')).toBeGreaterThan(-1);
-    expect(vethPageHtml.indexOf('SKY Recently Played')).toBeGreaterThan(-1);
+    expect(vethPageHtml.indexOf('SKY Favourites')).toBe(-1);
+    expect(vethPageHtml.indexOf('SKY Recently Played')).toBe(-1);
+    expect(vethPageHtml.indexOf('New Moon')).toBeGreaterThan(-1);
+    expect(vethPageHtml.indexOf('Full Moon (Pournami)')).toBeGreaterThan(-1);
     expect(vethPageHtml.indexOf('Weekly SKY Schedule')).toBeGreaterThan(-1);
     expect(vethPageHtml.indexOf('SKY Audio Library')).toBeGreaterThan(
       vethPageHtml.indexOf('Weekly SKY Schedule'),
     );
     expect(vethPageHtml).not.toContain('1/12 completed');
+    expect(vethPageHtml).not.toContain('Posture:');
     expect(vethPageHtml).toContain('vethathiri-sketch');
 
     const sleepHtml = renderToStaticMarkup(
