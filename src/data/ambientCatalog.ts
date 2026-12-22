@@ -9,6 +9,7 @@ export interface AmbientSoundDefinition {
   icon: AmbientIconKey;
   accentColor: string;
   defaultVolume: number;
+  requiresHeadphones?: boolean;
   track: CatalogTrack;
 }
 
@@ -158,6 +159,7 @@ export function inferAmbientIconFromName(name: string): AmbientIconKey {
   if (lower.includes('thunder') || lower.includes('storm') || lower.includes('lightning')) return 'thunder';
   if (lower.includes('bowl') || lower.includes('bell') || lower.includes('chime') || lower.includes('om')) return 'singing_bowl';
   if (lower.includes('bird') || lower.includes('forest') || lower.includes('jungle') || lower.includes('wood')) return 'forest_birds';
+  if (lower.includes('theta') || lower.includes('alpha') || lower.includes('delta') || lower.includes('binaural') || lower.includes('hz') || lower.includes('schumann') || lower.includes('drone') || lower.includes('om')) return 'brainwave';
   return 'custom';
 }
 

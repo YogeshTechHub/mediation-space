@@ -77,6 +77,10 @@ export interface NativeAudioPlayerPlugin {
     playing: boolean;
     syncWithMain: boolean;
   }): Promise<{ ok: boolean }>;
+  setAmbientVolumes(options: {
+    volumes: Record<string, number>;
+    fadeFactor?: number;
+  }): Promise<{ ok: boolean }>;
 
   addListener(
     eventName: 'stateChange',
@@ -136,6 +140,7 @@ const webFallback: NativeAudioPlayerPlugin = {
   moveToBackground: async () => ({ ok: false }),
   requestNotificationPermission: async () => ({ granted: false }),
   setAmbientLayers: async () => ({ ok: false }),
+  setAmbientVolumes: async () => ({ ok: false }),
   addListener: async () => noopHandle,
   removeAllListeners: async () => {},
 };

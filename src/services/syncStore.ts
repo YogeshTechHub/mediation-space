@@ -93,6 +93,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoSleepNightMode: true,
   reducedMotion: false,
   playbackMode: 'off',
+  vethathiriPlaybackSpeed: 1,
   ambient: createDefaultAmbientPreferences(),
 };
 
@@ -255,10 +256,17 @@ function normalizeAndMigrateSyncState(raw: Partial<SyncState> | null | undefined
       ? rawPrefs.playbackMode
       : 'off';
 
+  const rawSpeed = rawPrefs.vethathiriPlaybackSpeed;
+  const vethathiriPlaybackSpeed =
+    typeof rawSpeed === 'number' && Number.isFinite(rawSpeed)
+      ? Math.max(1, Math.min(3, rawSpeed))
+      : 1;
+
   const preferences: UserPreferences = {
     ...defaults.preferences,
     ...rawPrefs,
     playbackMode,
+    vethathiriPlaybackSpeed,
     ambient: normalizeAmbientPreferences(rawPrefs.ambient),
   };
 

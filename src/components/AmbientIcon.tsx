@@ -56,6 +56,12 @@ export function AmbientIcon({ kind, className = 'w-6 h-6' }: AmbientIconProps) {
           <path d="M16.5 5c.7-.6 1.5-.6 2.1 0 .6-.6 1.4-.6 2.1 0" />
         </svg>
       );
+    case 'brainwave':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 12h2l2-5 3 10 3-13 3 14 2-6h5" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">

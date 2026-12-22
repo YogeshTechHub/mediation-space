@@ -88,6 +88,7 @@ export type AmbientIconKey =
   | 'thunder'
   | 'singing_bowl'
   | 'forest_birds'
+  | 'brainwave'
   | 'custom';
 
 export interface AmbientMixPreset {
@@ -115,6 +116,7 @@ export interface UserPreferences {
   autoSleepNightMode: boolean;
   reducedMotion: boolean;
   playbackMode: PlaybackMode;
+  vethathiriPlaybackSpeed?: number;
   ambient?: AmbientPreferences;
 }
 

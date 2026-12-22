@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookmarkCheck,
   Check,
   Download,
+  Headphones,
   Loader2,
   Pause,
   Play,
@@ -29,12 +30,17 @@ import type {
   OfflineTrackRecord,
 } from '../types/catalog';
 import { AmbientIcon } from '../components/AmbientIcon';
-import { evictAmbientBuffer, syncAmbientAudio } from '../services/ambientAudio';
+import { evictAmbientBuffer } from '../services/ambientAudio';
 
 interface AmbientPageProps {
   ambientPrefs: AmbientPreferences;
   offlineMap: Record<string, OfflineTrackRecord>;
   isMainVethathiriPlaying: boolean;
+  isPlaying: boolean;
+  timerMinutes: number;
+  timerRemainingSec: number | null;
+  onSetPlaying: (playing: boolean | ((prev: boolean) => boolean)) => void;
+  onSelectTimer: (minutes: number) => void;
   onUpdateAmbientPrefs: (patch: Partial<AmbientPreferences>) => void;
   onDownloadTrack: (track: CatalogTrack) => Promise<void>;
   onRemoveTrackOffline: (trackId: string) => Promise<void>;
@@ -52,16 +58,18 @@ export function AmbientPage({
   ambientPrefs,
   offlineMap,
   isMainVethathiriPlaying,
+  isPlaying,
+  timerMinutes,
+  timerRemainingSec,
+  onSetPlaying,
+  onSelectTimer,
   onUpdateAmbientPrefs,
   onDownloadTrack,
   onRemoveTrackOffline,
 }: AmbientPageProps) {
-  const [isPlaying, setIsPlaying] = useState(false);
   const [showTimers, setShowTimers] = useState(false);
   const [showMixes, setShowMixes] = useState(false);
   const [newMixName, setNewMixName] = useState('');
-  const [timerMinutes, setTimerMinutes] = useState(0);
-  const [timerRemainingSec, setTimerRemainingSec] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AmbientSoundDefinition | null>(null);
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,39 +93,6 @@ export function AmbientPage({
     }));
   }, [ambientPrefs.ambientActiveIds, ambientPrefs.volumes, offlineMap]);
 
-  // Countdown timer for standalone ambient playback
-  useEffect(() => {
-    if (!isPlaying || timerRemainingSec === null) return;
-    if (timerRemainingSec <= 0) {
-      setIsPlaying(false);
-      setTimerRemainingSec(null);
-      setTimerMinutes(0);
-      return;
-    }
-    const id = setTimeout(() => {
-      setTimerRemainingSec((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
-    }, 1000);
-    return () => clearTimeout(id);
-  }, [isPlaying, timerRemainingSec]);
-
-  // Keep standalone Ambient tab audio synced when not overridden by Vethathiri playback
-  useEffect(() => {
-    if (isMainVethathiriPlaying) return;
-    void syncAmbientAudio({
-      layers: downloadedActiveLayers,
-      playing: isPlaying,
-      syncWithMain: false,
-      meanderEnabled: ambientPrefs.meanderEnabled,
-      offlineMap,
-    });
-  }, [
-    isMainVethathiriPlaying,
-    downloadedActiveLayers,
-    isPlaying,
-    ambientPrefs.meanderEnabled,
-    offlineMap,
-  ]);
-
   const handleToggleSound = async (sound: AmbientSoundDefinition) => {
     const record = offlineMap[sound.id];
     if (record?.status === 'downloading') return;
@@ -133,7 +108,7 @@ export function AmbientPage({
 
     onUpdateAmbientPrefs({ ambientActiveIds: nextActive });
     if (!exists && !isPlaying && !isMainVethathiriPlaying) {
-      setIsPlaying(true);
+      onSetPlaying(true);
     }
   };
 
@@ -156,8 +131,7 @@ export function AmbientPage({
   };
 
   const handleSelectTimer = (minutes: number) => {
-    setTimerMinutes(minutes);
-    setTimerRemainingSec(minutes > 0 ? minutes * 60 : null);
+    onSelectTimer(minutes);
     setShowTimers(false);
   };
 
@@ -169,7 +143,7 @@ export function AmbientPage({
       ambientActiveIds: usableIds,
     });
     if (usableIds.length > 0 && !isMainVethathiriPlaying) {
-      setIsPlaying(true);
+      onSetPlaying(true);
     }
     setShowMixes(false);
   };
@@ -231,9 +205,8 @@ export function AmbientPage({
   };
 
   const handleResetAll = () => {
-    setIsPlaying(false);
-    setTimerRemainingSec(null);
-    setTimerMinutes(0);
+    onSetPlaying(false);
+    onSelectTimer(0);
     onUpdateAmbientPrefs({
       ambientActiveIds: [],
       volumes: getAmbientDefaultVolumes(),
@@ -284,7 +257,7 @@ export function AmbientPage({
               type="button"
               onClick={() => {
                 if (downloadedActiveLayers.length === 0) return;
-                setIsPlaying((prev) => !prev);
+                onSetPlaying((prev) => !prev);
               }}
               disabled={downloadedActiveLayers.length === 0 || isMainVethathiriPlaying}
               className={`w-16 h-16 rounded-full flex items-center justify-center shadow-lg transition ${
@@ -575,8 +548,17 @@ export function AmbientPage({
               </button>
 
               <div>
-                <h3 className="font-semibold text-sm text-brand-slate dark:text-slate-100">
-                  {sound.title}
+                <h3 className="font-semibold text-sm text-brand-slate dark:text-slate-100 inline-flex items-center gap-1.5">
+                  <span>{sound.title}</span>
+                  {sound.requiresHeadphones && (
+                    <span
+                      title="Best with headphones"
+                      aria-label="Best with headphones"
+                      className="inline-flex items-center text-indigo-500 dark:text-indigo-300"
+                    >
+                      <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
+                    </span>
+                  )}
                 </h3>
                 <p className="text-[11px] text-stone-500 dark:text-slate-400">
                   {sound.subtitle}

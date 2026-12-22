@@ -14,6 +14,7 @@ export interface SyncAmbientOptions {
   playing: boolean;
   syncWithMain: boolean;
   meanderEnabled?: boolean;
+  fadeFactor?: number; // 0..1, defaults to 1
   offlineMap?: Record<string, OfflineTrackRecord>;
 }
 
@@ -36,7 +37,9 @@ let latestOptions: SyncAmbientOptions = {
   playing: false,
   syncWithMain: false,
   meanderEnabled: false,
+  fadeFactor: 1,
 };
+let currentFadeFactor = 1;
 let syncGeneration = 0;
 
 function getOrCreateAudioContext(): AudioContext | null {
@@ -133,6 +136,54 @@ function computeMeanderFactor(phaseOffset: number, periodSeconds: number): numbe
   return Math.max(0.55, Math.min(1.12, 0.85 + wave * 0.25));
 }
 
+function clampFadeFactor(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
+function getEffectiveWebTarget(ch: ActiveWebChannel, meanderEnabled: boolean): number {
+  const meander = meanderEnabled
+    ? computeMeanderFactor(ch.phaseOffset, ch.periodSeconds)
+    : 1;
+  return Math.min(1, ch.baseVolume * meander * currentFadeFactor);
+}
+
+function buildNativeVolumeMap(options: SyncAmbientOptions): Record<string, number> {
+  const volumes: Record<string, number> = {};
+  options.layers.forEach((layer, index) => {
+    const base = clampVolume(layer.volumePercent);
+    const meander = options.meanderEnabled
+      ? computeMeanderFactor(index * 4.7, 14 + (index % 4) * 3.5)
+      : 1;
+    volumes[layer.track.id] = Math.min(1, base * meander);
+  });
+  return volumes;
+}
+
+export function setAmbientFadeFactor(fadeFactor: number): void {
+  currentFadeFactor = clampFadeFactor(fadeFactor);
+  if (!latestOptions.playing || latestOptions.layers.length === 0) return;
+
+  if (Capacitor.isNativePlatform()) {
+    void NativeAudioPlayer.setAmbientVolumes({
+      volumes: buildNativeVolumeMap(latestOptions),
+      fadeFactor: currentFadeFactor,
+    }).catch(() => {});
+    return;
+  }
+
+  if (audioCtx) {
+    const now = audioCtx.currentTime;
+    for (const ch of activeWebChannels.values()) {
+      ch.gain.gain.setTargetAtTime(
+        getEffectiveWebTarget(ch, Boolean(latestOptions.meanderEnabled)),
+        now,
+        0.15,
+      );
+    }
+  }
+}
+
 function updateMeanderLoop(enabled: boolean): void {
   if (!enabled || !latestOptions.playing || latestOptions.layers.length === 0) {
     if (meanderTimer) {
@@ -147,14 +198,22 @@ function updateMeanderLoop(enabled: boolean): void {
   meanderTimer = setInterval(() => {
     if (!latestOptions.playing || !latestOptions.meanderEnabled) return;
 
-    if (!Capacitor.isNativePlatform() && audioCtx) {
+    if (Capacitor.isNativePlatform()) {
+      void NativeAudioPlayer.setAmbientVolumes({
+        volumes: buildNativeVolumeMap(latestOptions),
+        fadeFactor: currentFadeFactor,
+      }).catch(() => {});
+      return;
+    }
+
+    if (audioCtx) {
       const now = audioCtx.currentTime;
       for (const ch of activeWebChannels.values()) {
-        const target = Math.min(
-          1,
-          ch.baseVolume * computeMeanderFactor(ch.phaseOffset, ch.periodSeconds),
+        ch.gain.gain.setTargetAtTime(
+          getEffectiveWebTarget(ch, true),
+          now,
+          0.45,
         );
-        ch.gain.gain.setTargetAtTime(target, now, 0.45);
       }
     }
   }, 800);
@@ -182,9 +241,11 @@ async function resolveNativeLayerUrl(
 
 export async function syncAmbientAudio(options: SyncAmbientOptions): Promise<void> {
   latestOptions = options;
+  currentFadeFactor = clampFadeFactor(options.fadeFactor);
   const generation = ++syncGeneration;
 
   if (!options.playing || options.layers.length === 0) {
+    currentFadeFactor = 1;
     if (meanderTimer) {
       clearInterval(meanderTimer);
       meanderTimer = null;
@@ -204,13 +265,18 @@ export async function syncAmbientAudio(options: SyncAmbientOptions): Promise<voi
 
   if (Capacitor.isNativePlatform()) {
     const nativeLayers: AmbientLayerPayload[] = [];
-    for (const layer of options.layers) {
+    for (let index = 0; index < options.layers.length; index++) {
+      const layer = options.layers[index];
       const url = await resolveNativeLayerUrl(layer.track, options.offlineMap);
       if (url) {
+        const base = clampVolume(layer.volumePercent);
+        const meander = options.meanderEnabled
+          ? computeMeanderFactor(index * 4.7, 14 + (index % 4) * 3.5)
+          : 1;
         nativeLayers.push({
           id: layer.track.id,
           url,
-          volume: clampVolume(layer.volumePercent),
+          volume: Math.min(1, base * meander),
         });
       }
     }
@@ -220,6 +286,13 @@ export async function syncAmbientAudio(options: SyncAmbientOptions): Promise<voi
       playing: options.playing && nativeLayers.length > 0,
       syncWithMain: options.syncWithMain,
     }).catch(() => {});
+    if (currentFadeFactor < 1 && nativeLayers.length > 0) {
+      void NativeAudioPlayer.setAmbientVolumes({
+        volumes: buildNativeVolumeMap(options),
+        fadeFactor: currentFadeFactor,
+      }).catch(() => {});
+    }
+    updateMeanderLoop(Boolean(options.meanderEnabled));
     return;
   }
 
@@ -243,12 +316,7 @@ export async function syncAmbientAudio(options: SyncAmbientOptions): Promise<voi
       const existing = activeWebChannels.get(layer.track.id);
       if (existing) {
         existing.baseVolume = baseVolume;
-        const target = options.meanderEnabled
-          ? Math.min(
-              1,
-              baseVolume * computeMeanderFactor(existing.phaseOffset, existing.periodSeconds),
-            )
-          : baseVolume;
+        const target = getEffectiveWebTarget(existing, Boolean(options.meanderEnabled));
         existing.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
         return;
       }
@@ -262,7 +330,10 @@ export async function syncAmbientAudio(options: SyncAmbientOptions): Promise<voi
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.001, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(baseVolume, ctx.currentTime + 0.35);
+      gain.gain.linearRampToValueAtTime(
+        Math.max(0.001, Math.min(1, baseVolume * currentFadeFactor)),
+        ctx.currentTime + 0.35,
+      );
 
       source.connect(gain);
       gain.connect(ctx.destination);

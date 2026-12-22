@@ -8,6 +8,7 @@ import {
   Clock,
   Download,
   Flower2,
+  Gauge,
   Heart,
   Loader2,
   MoonStar,
@@ -44,6 +45,8 @@ interface VethathiriPageProps {
   onRemoveTrackOffline: (trackId: string) => Promise<void>;
   vethathiriState?: VethathiriSyncState;
   onToggleFavourite?: (trackId: string) => void;
+  vethathiriPlaybackSpeed?: number;
+  onChangeVethathiriSpeed?: (speed: number) => void;
 }
 
 type VethathiriFilter =
@@ -188,8 +191,11 @@ export function VethathiriPage({
   onRemoveTrackOffline,
   vethathiriState,
   onToggleFavourite,
+  vethathiriPlaybackSpeed = 1,
+  onChangeVethathiriSpeed,
 }: VethathiriPageProps) {
   const [activeFilter, setActiveFilter] = useState<VethathiriFilter>('all');
+  const [showSpeedPicker, setShowSpeedPicker] = useState(false);
   const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>({});
   const [expandedLyricsIds, setExpandedLyricsIds] = useState<Record<string, boolean>>({});
   const [highlightedTrackId, setHighlightedTrackId] = useState<string | null>(null);
@@ -748,8 +754,24 @@ export function VethathiriPage({
               </p>
             </div>
 
-            {/* Filter Pills */}
+            {/* Filter Pills + Vethathiri-only Speed Control */}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setShowSpeedPicker((prev) => !prev)}
+                aria-expanded={showSpeedPicker}
+                aria-label={`Playback speed ${vethathiriPlaybackSpeed}x`}
+                title={`Vethathiri playback speed (${vethathiriPlaybackSpeed}×)`}
+                className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 border shrink-0 transition-colors ${
+                  vethathiriPlaybackSpeed !== 1 || showSpeedPicker
+                    ? 'bg-amber-600/15 border-amber-500 text-amber-800 dark:text-amber-200'
+                    : 'bg-white/90 dark:bg-brand-twilight/90 border-stone-200/80 dark:border-slate-800 text-stone-700 dark:text-slate-200 hover:bg-stone-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Gauge className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{vethathiriPlaybackSpeed}×</span>
+              </button>
+
               {filterChips.map((chip) => {
                 const active = activeFilter === chip.id;
                 return (
@@ -771,6 +793,40 @@ export function VethathiriPage({
               })}
             </div>
           </div>
+
+          {showSpeedPicker && (
+            <div
+              role="group"
+              aria-label="Vethathiri playback speed"
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/30 bg-white/90 dark:bg-brand-twilight/90 p-2.5"
+            >
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-300 px-1.5">
+                <Gauge className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Speed</span>
+              </span>
+              {[1, 1.25, 1.5, 1.75, 2, 2.5, 3].map((rate) => {
+                const selected = vethathiriPlaybackSpeed === rate;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      onChangeVethathiriSpeed?.(rate);
+                      setShowSpeedPicker(false);
+                    }}
+                    className={`min-w-[48px] min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200 hover:bg-stone-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {rate}×
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {filteredTracks.length === 0 ? (
             <div className="rounded-3xl bg-white/90 dark:bg-brand-twilight/90 border border-stone-200/80 dark:border-slate-800 p-8 text-center">

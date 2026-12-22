@@ -47,6 +47,7 @@ import type {
 } from '../types/catalog';
 import {
   clearMediaSession,
+  getWebAudioFallbackUrls,
   resolveNativePlaybackSource,
   resolveTrackAudioUrl,
   resolveVideoPlayableUrl,
@@ -137,6 +138,8 @@ export interface AudioPlayerProps {
   onPlaybackActiveChange?: (isPlaying: boolean) => void;
   ambientPrefs?: AmbientPreferences;
   onUpdateAmbientPrefs?: (patch: Partial<AmbientPreferences>) => void;
+  vethathiriPlaybackSpeed?: number;
+  onChangeVethathiriSpeed?: (speed: number) => void;
 }
 
 const PLAYBACK_MODE_OPTIONS: Array<{
@@ -286,6 +289,8 @@ export function AudioPlayer({
   onPlaybackActiveChange,
   ambientPrefs,
   onUpdateAmbientPrefs,
+  vethathiriPlaybackSpeed,
+  onChangeVethathiriSpeed,
 }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -354,9 +359,22 @@ export function AudioPlayer({
   const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
   const [editingBookmarkLabel, setEditingBookmarkLabel] = useState('');
   const [showAmbientSettings, setShowAmbientSettings] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [internalPlaybackSpeed, setInternalPlaybackSpeed] = useState<number>(1);
+  const playbackSpeed = vethathiriPlaybackSpeed ?? internalPlaybackSpeed;
+  const setPlaybackSpeed = (rate: number) => {
+    const clamped = Math.max(1, Math.min(3, rate));
+    if (onChangeVethathiriSpeed) {
+      onChangeVethathiriSpeed(clamped);
+    } else {
+      setInternalPlaybackSpeed(clamped);
+    }
+  };
   const [showSpeedPicker, setShowSpeedPicker] = useState(false);
   const wasVethathiriAmbientPlayingRef = useRef(false);
+  const webFallbackAttemptsRef = useRef<{ trackId: string; index: number }>({
+    trackId: '',
+    index: 0,
+  });
 
   const isVethathiriPlayback = Boolean(playback && isVethathiriItem(playback.item));
   const vethathiriAmbientLayers = useMemo(() => {
@@ -372,11 +390,18 @@ export function AudioPlayer({
 
   // Sync Vethathiri-only playback speed to web <audio> and Android NativeAudioPlayer
   useEffect(() => {
+    webFallbackAttemptsRef.current = {
+      trackId: playback?.track.id ?? '',
+      index: 0,
+    };
+  }, [playback?.track.id]);
+
+  useEffect(() => {
     const effectiveRate = isVethathiriPlayback ? playbackSpeed : 1;
     if (audioRef.current) {
       audioRef.current.playbackRate = effectiveRate;
     }
-    if (Capacitor.isNativePlatform() && isVethathiriPlayback) {
+    if (Capacitor.isNativePlatform()) {
       void NativeAudioPlayer.setPlaybackSpeed({ rate: effectiveRate }).catch(() => {});
     }
   }, [isVethathiriPlayback, playbackSpeed, mediaUrl]);
@@ -1485,6 +1510,25 @@ export function AudioPlayer({
           onEnded={handleTrackEnded}
           onError={() => {
             if (!mediaUrl || !mediaUrlRef.current || isClosingRef.current) return;
+            if (sourceType === 'public' && track.driveFileId) {
+              const fallbacks = getWebAudioFallbackUrls(track.driveFileId).filter(
+                (u) => u !== mediaUrl,
+              );
+              const attempt =
+                webFallbackAttemptsRef.current.trackId === track.id
+                  ? webFallbackAttemptsRef.current.index
+                  : 0;
+              const nextUrl = fallbacks[attempt];
+              if (nextUrl) {
+                webFallbackAttemptsRef.current = {
+                  trackId: track.id,
+                  index: attempt + 1,
+                };
+                setMediaUrl(nextUrl);
+                mediaUrlRef.current = nextUrl;
+                return;
+              }
+            }
             setIsPlaying(false);
             setErrorMsg(
               'Stream unavailable. Try signing in with Google or playing an offline copy.',
@@ -2651,7 +2695,7 @@ export function AudioPlayer({
                     : 'bg-white/85 dark:bg-slate-900/75 border-stone-200 dark:border-slate-700'
                 }`}
               >
-                {[0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
+                {[1, 1.25, 1.5, 1.75, 2, 2.5, 3].map((rate) => (
                   <button
                     key={rate}
                     type="button"
@@ -2681,21 +2725,19 @@ export function AudioPlayer({
                 isVethathiri ? 'justify-center gap-3' : 'gap-2'
               } pt-1`}
             >
-              {isVethathiri && (
-                <button
-                  type="button"
-                  onClick={handleStartFromBeginning}
-                  aria-label="Start from beginning"
-                  title="Start from beginning"
-                  className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] py-2 px-3 rounded-full text-xs font-semibold border shadow-sm transition-transform active:scale-95 ${
-                    playerNightMode
-                      ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
-                      : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
-                  }`}
-                >
-                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleStartFromBeginning}
+                aria-label="Start from beginning"
+                title="Start from beginning"
+                className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] py-2 px-3 rounded-full text-xs font-semibold border shadow-sm transition-transform active:scale-95 ${
+                  playerNightMode
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-800'
+                    : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-stone-800 dark:text-slate-100 hover:bg-stone-50'
+                }`}
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              </button>
 
               {isVethathiri && (
                 <button

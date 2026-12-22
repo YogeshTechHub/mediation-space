@@ -144,6 +144,7 @@ public class MediationMediaService extends MediaSessionService {
     private long sleepTimerStopAtElapsedMs = 0L;
     private long sleepTimerStopAtEpochMs = 0L;
     private float playbackVolume = 1.0f;
+    private float playbackSpeed = 1.0f;
     private float currentTimerVolumeFactor = 1.0f;
     private int lastEmittedTimerRemainingSec = -1;
 
@@ -151,6 +152,7 @@ public class MediationMediaService extends MediaSessionService {
     private final Map<String, ExoPlayer> ambientPlayers = new HashMap<>();
     private final Map<String, String> ambientLayerUrls = new HashMap<>();
     private final Map<String, Float> ambientLayerVolumes = new HashMap<>();
+    private float ambientFadeFactor = 1.0f;
     private boolean ambientSyncWithMain = false;
     private boolean ambientStandalonePlaying = false;
 
@@ -303,7 +305,8 @@ public class MediationMediaService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
-        if (exoPlayer == null || !exoPlayer.getPlayWhenReady() || exoPlayer.getPlaybackState() == Player.STATE_IDLE) {
+        boolean mainActive = exoPlayer != null && exoPlayer.getPlayWhenReady() && exoPlayer.getPlaybackState() != Player.STATE_IDLE;
+        if (!mainActive && !ambientStandalonePlaying) {
             stopAndClosePlayback("user");
         }
     }
@@ -383,6 +386,7 @@ public class MediationMediaService extends MediaSessionService {
             expireSleepTimer(false);
         }
         applyEffectiveVolume();
+        exoPlayer.setPlaybackSpeed(playbackSpeed);
 
         if (!requestAudioFocus()) {
             currentPauseReason = "focus";
@@ -457,6 +461,7 @@ public class MediationMediaService extends MediaSessionService {
             exoPlayer.prepare();
             isClosingOrSwitching = false;
         }
+        exoPlayer.setPlaybackSpeed(playbackSpeed);
         exoPlayer.play();
         startPositionUpdates();
         emitStateChangeIfChanged(true, currentTrackId, null);
@@ -575,7 +580,8 @@ public class MediationMediaService extends MediaSessionService {
             }
             applyEffectiveVolume();
         }
-        if (ambientSyncWithMain) {
+        if (ambientSyncWithMain || ambientStandalonePlaying) {
+            ambientStandalonePlaying = false;
             syncAmbientPlaybackState(false);
         }
         emitStateChangeIfChanged(false, currentTrackId, reason);
@@ -587,7 +593,7 @@ public class MediationMediaService extends MediaSessionService {
             case AudioManager.AUDIOFOCUS_LOSS:
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 hasAudioFocus = false;
-                if (exoPlayer != null && (exoPlayer.isPlaying() || exoPlayer.getPlayWhenReady())) {
+                if ((exoPlayer != null && (exoPlayer.isPlaying() || exoPlayer.getPlayWhenReady())) || ambientStandalonePlaying) {
                     pauseInternal("focus");
                 }
                 break;
@@ -597,7 +603,7 @@ public class MediationMediaService extends MediaSessionService {
                 // if speech is playing, or duck if desired. Let's pause with 'focus' so short
                 // interruptions never swallow guided instructions, and wait for user Play.
                 hasAudioFocus = false;
-                if (exoPlayer != null && (exoPlayer.isPlaying() || exoPlayer.getPlayWhenReady())) {
+                if ((exoPlayer != null && (exoPlayer.isPlaying() || exoPlayer.getPlayWhenReady())) || ambientStandalonePlaying) {
                     pauseInternal("focus");
                 }
                 break;
@@ -765,11 +771,21 @@ public class MediationMediaService extends MediaSessionService {
     }
 
     public void setPlaybackSpeed(float rate) {
+        float clamped = Math.max(1.0f, Math.min(3.0f, rate));
+        playbackSpeed = clamped;
         if (exoPlayer == null) {
             return;
         }
-        float clamped = Math.max(0.5f, Math.min(2.5f, rate));
         exoPlayer.setPlaybackSpeed(clamped);
+    }
+
+    public void setAmbientVolumes(@NonNull Map<String, Float> volumes, float fadeFactor) {
+        ambientFadeFactor = Math.max(0.0f, Math.min(1.0f, fadeFactor));
+        for (Map.Entry<String, Float> entry : volumes.entrySet()) {
+            float clamped = Math.max(0.0f, Math.min(1.0f, entry.getValue()));
+            ambientLayerVolumes.put(entry.getKey(), clamped);
+        }
+        applyEffectiveVolume();
     }
 
     private void applyEffectiveVolume() {
@@ -780,7 +796,7 @@ public class MediationMediaService extends MediaSessionService {
         for (Map.Entry<String, ExoPlayer> entry : ambientPlayers.entrySet()) {
             Float baseVol = ambientLayerVolumes.get(entry.getKey());
             float v = baseVol != null ? baseVol : 0.4f;
-            entry.getValue().setVolume(Math.max(0.0f, Math.min(1.0f, v * currentTimerVolumeFactor * duckFactor)));
+            entry.getValue().setVolume(Math.max(0.0f, Math.min(1.0f, v * ambientFadeFactor * currentTimerVolumeFactor * duckFactor)));
         }
     }
 
@@ -790,7 +806,7 @@ public class MediationMediaService extends MediaSessionService {
         boolean syncWithMain
     ) {
         ambientSyncWithMain = syncWithMain;
-        ambientStandalonePlaying = !syncWithMain && shouldPlay;
+        ambientStandalonePlaying = !syncWithMain && shouldPlay && !layers.isEmpty();
 
         java.util.Set<String> desiredIds = new java.util.HashSet<>();
         for (AmbientLayerSpec spec : layers) {
@@ -807,6 +823,23 @@ public class MediationMediaService extends MediaSessionService {
                 ambientLayerUrls.remove(entry.getKey());
                 ambientLayerVolumes.remove(entry.getKey());
                 it.remove();
+            }
+        }
+
+        if (shouldPlay && !layers.isEmpty() && !syncWithMain) {
+            if (!requestAudioFocus()) {
+                ambientStandalonePlaying = false;
+                syncAmbientPlaybackState(false);
+                return;
+            }
+            registerNoisyReceiver();
+            ContextCompat.startForegroundService(this, new Intent(this, MediationMediaService.class));
+        } else if (!syncWithMain && (layers.isEmpty() || !shouldPlay)) {
+            ambientFadeFactor = 1.0f;
+            boolean mainActive = exoPlayer != null && (exoPlayer.isPlaying() || exoPlayer.getPlayWhenReady());
+            if (!mainActive) {
+                unregisterNoisyReceiver();
+                abandonAudioFocus();
             }
         }
 
@@ -834,7 +867,7 @@ public class MediationMediaService extends MediaSessionService {
                 player.prepare();
             }
 
-            player.setVolume(Math.max(0.0f, Math.min(1.0f, spec.volume * currentTimerVolumeFactor * duckFactor)));
+            player.setVolume(Math.max(0.0f, Math.min(1.0f, spec.volume * ambientFadeFactor * currentTimerVolumeFactor * duckFactor)));
         }
 
         boolean effectivePlay = shouldPlay && (!syncWithMain || (exoPlayer != null && exoPlayer.isPlaying()));

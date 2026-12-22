@@ -183,8 +183,8 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
     @PluginMethod
     public void setPlaybackSpeed(PluginCall call) {
         Double rate = call.getDouble("rate");
-        if (rate == null || rate < 0.5 || rate > 2.5) {
-            call.reject("Playback speed rate must be between 0.5 and 2.5");
+        if (rate == null || rate < 1.0 || rate > 3.0) {
+            call.reject("Playback speed rate must be between 1.0 and 3.0");
             return;
         }
         runWithService(service -> {
@@ -365,6 +365,30 @@ public class NativeAudioPlayerPlugin extends Plugin implements MediationMediaSer
 
         runWithService(service -> {
             service.setAmbientLayers(specs, playing, syncWithMain);
+            call.resolve(okResult());
+        });
+    }
+
+    @PluginMethod
+    public void setAmbientVolumes(PluginCall call) {
+        JSObject volumesObj = call.getObject("volumes");
+        Double fadeObj = call.getDouble("fadeFactor", 1.0);
+        float fadeFactor = fadeObj != null ? fadeObj.floatValue() : 1.0f;
+
+        Map<String, Float> volumes = new HashMap<>();
+        if (volumesObj != null) {
+            Iterator<String> keys = volumesObj.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                double v = volumesObj.optDouble(key, Double.NaN);
+                if (!Double.isNaN(v)) {
+                    volumes.put(key, (float) v);
+                }
+            }
+        }
+
+        runWithService(service -> {
+            service.setAmbientVolumes(volumes, fadeFactor);
             call.resolve(okResult());
         });
     }

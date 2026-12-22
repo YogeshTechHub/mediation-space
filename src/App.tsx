@@ -60,6 +60,8 @@ import { VethathiriPage } from './pages/VethathiriPage';
 import { SleepPage } from './pages/SleepPage';
 import { AmbientPage } from './pages/AmbientPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { AMBIENT_SOUNDS } from './data/ambientCatalog';
+import { setAmbientFadeFactor, syncAmbientAudio } from './services/ambientAudio';
 import type { AmbientPreferences } from './types/catalog';
 
 function buildOfflineMap(): Record<string, OfflineTrackRecord> {
@@ -292,6 +294,16 @@ export function App() {
     [uid],
   );
 
+  const handleChangeVethathiriSpeed = useCallback(
+    (speed: number) => {
+      const clamped = Math.max(1, Math.min(3, speed));
+      updatePreferences({ vethathiriPlaybackSpeed: clamped }, uid);
+    },
+    [uid],
+  );
+
+  const vethathiriPlaybackSpeed = syncState.preferences.vethathiriPlaybackSpeed ?? 1;
+
   const handleClearSleepTimer = useCallback(() => {
     setSleepTimerPresetMinutes(null);
     setSleepTimerStopAtMs(null);
@@ -458,6 +470,96 @@ export function App() {
     activePlayback && isVethathiriItem(activePlayback.item) && isPlaybackActive,
   );
 
+  // Lifted standalone Ambient tab playback & timer state (survives tab switches)
+  const [isAmbientPlaying, setIsAmbientPlaying] = useState(false);
+  const [ambientTimerMinutes, setAmbientTimerMinutes] = useState(0);
+  const [ambientTimerRemainingSec, setAmbientTimerRemainingSec] = useState<number | null>(null);
+
+  const standaloneAmbientLayers = useMemo(() => {
+    const activeSet = new Set(ambientPrefs.ambientActiveIds);
+    return AMBIENT_SOUNDS.filter(
+      (s) => activeSet.has(s.id) && offlineMap[s.id]?.status === 'downloaded',
+    ).map((s) => ({
+      track: s.track,
+      volumePercent: ambientPrefs.volumes[s.id] ?? s.defaultVolume,
+    }));
+  }, [ambientPrefs.ambientActiveIds, ambientPrefs.volumes, offlineMap]);
+
+  // Pause standalone ambient automatically when Vethathiri playback begins
+  useEffect(() => {
+    if (isMainVethathiriPlaying && isAmbientPlaying) {
+      setIsAmbientPlaying(false);
+    }
+  }, [isMainVethathiriPlaying, isAmbientPlaying]);
+
+  // Stop standalone ambient cleanly if all active layers are removed/deleted
+  useEffect(() => {
+    if (isAmbientPlaying && standaloneAmbientLayers.length === 0) {
+      setIsAmbientPlaying(false);
+    }
+  }, [isAmbientPlaying, standaloneAmbientLayers.length]);
+
+  // Countdown timer with smooth 10-second fade-out for standalone ambient playback
+  useEffect(() => {
+    if (!isAmbientPlaying || ambientTimerRemainingSec === null) return;
+    if (ambientTimerRemainingSec <= 0) {
+      setIsAmbientPlaying(false);
+      setAmbientTimerRemainingSec(null);
+      setAmbientTimerMinutes(0);
+      setAmbientFadeFactor(1);
+      return;
+    }
+    if (ambientTimerRemainingSec <= 10) {
+      setAmbientFadeFactor(ambientTimerRemainingSec / 10);
+    } else {
+      setAmbientFadeFactor(1);
+    }
+    const id = setTimeout(() => {
+      setAmbientTimerRemainingSec((prev) =>
+        prev !== null ? Math.max(0, prev - 1) : null,
+      );
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [isAmbientPlaying, ambientTimerRemainingSec]);
+
+  // Sync standalone Ambient playback engine when Vethathiri is not playing
+  const wasStandaloneAmbientActiveRef = useRef(false);
+  useEffect(() => {
+    if (isMainVethathiriPlaying) {
+      wasStandaloneAmbientActiveRef.current = false;
+      return;
+    }
+    if (isAmbientPlaying && standaloneAmbientLayers.length > 0) {
+      wasStandaloneAmbientActiveRef.current = true;
+      const fadeFactor =
+        ambientTimerRemainingSec !== null && ambientTimerRemainingSec <= 10
+          ? Math.max(0, ambientTimerRemainingSec / 10)
+          : 1;
+      void syncAmbientAudio({
+        layers: standaloneAmbientLayers,
+        playing: true,
+        syncWithMain: false,
+        meanderEnabled: ambientPrefs.meanderEnabled,
+        fadeFactor,
+        offlineMap,
+      });
+    } else if (wasStandaloneAmbientActiveRef.current) {
+      wasStandaloneAmbientActiveRef.current = false;
+      void syncAmbientAudio({
+        layers: [],
+        playing: false,
+        syncWithMain: false,
+        offlineMap,
+      });
+    }
+  }, [
+    isMainVethathiriPlaying,
+    isAmbientPlaying,
+    standaloneAmbientLayers,
+    ambientPrefs.meanderEnabled,
+    offlineMap,
+  ]);
+
   const handleSignIn = useCallback(async () => {
     const session = await signInWithGoogle();
     setAuthSession(session);
@@ -564,6 +666,8 @@ export function App() {
               onDownloadTrack={handleDownloadTrack}
               onRemoveTrackOffline={handleRemoveTrackOffline}
               onToggleFavourite={handleToggleFavourite}
+              vethathiriPlaybackSpeed={vethathiriPlaybackSpeed}
+              onChangeVethathiriSpeed={handleChangeVethathiriSpeed}
             />
           )}
 
@@ -584,6 +688,15 @@ export function App() {
               ambientPrefs={ambientPrefs}
               offlineMap={offlineMap}
               isMainVethathiriPlaying={isMainVethathiriPlaying}
+              isPlaying={isAmbientPlaying}
+              timerMinutes={ambientTimerMinutes}
+              timerRemainingSec={ambientTimerRemainingSec}
+              onSetPlaying={setIsAmbientPlaying}
+              onSelectTimer={(minutes) => {
+                setAmbientTimerMinutes(minutes);
+                setAmbientTimerRemainingSec(minutes > 0 ? minutes * 60 : null);
+                setAmbientFadeFactor(1);
+              }}
               onUpdateAmbientPrefs={handleUpdateAmbientPreferences}
               onDownloadTrack={handleDownloadTrack}
               onRemoveTrackOffline={handleRemoveTrackOffline}
@@ -687,6 +800,8 @@ export function App() {
         onPlaybackActiveChange={setIsPlaybackActive}
         ambientPrefs={ambientPrefs}
         onUpdateAmbientPrefs={handleUpdateAmbientPreferences}
+        vethathiriPlaybackSpeed={vethathiriPlaybackSpeed}
+        onChangeVethathiriSpeed={handleChangeVethathiriSpeed}
       />
     </div>
   );

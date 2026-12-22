@@ -30,6 +30,7 @@ import {
 import {
   downloadTrackForOffline,
   getOfflineTrackRecord,
+  getWebAudioFallbackUrls,
   isTrackDownloaded,
   listOfflineTracks,
   reconcileOfflineIndex,
@@ -485,7 +486,7 @@ describe('Vethathiri separation, Body Relaxation, Start from beginning & Bookmar
     );
     expect(generalPlayerHtml).toContain('Mark Complete');
     expect(generalPlayerHtml).toContain('Repeat queue');
-    expect(generalPlayerHtml).not.toContain('Start from beginning');
+    expect(generalPlayerHtml).toContain('Start from beginning');
     expect(generalPlayerHtml).not.toContain('Timestamp Bookmarks');
 
     // VethathiriPage places the 3 SKY boxes above SKY Audio Library, removes completion badges, and renders the background sketch only on VethathiriPage
@@ -509,6 +510,7 @@ describe('Vethathiri separation, Body Relaxation, Start from beginning & Bookmar
     );
     expect(vethPageHtml).not.toContain('1/12 completed');
     expect(vethPageHtml).not.toContain('Posture:');
+    expect(vethPageHtml).toContain('Playback speed');
     expect(vethPageHtml).toContain('vethathiri-sketch');
 
     const sleepHtml = renderToStaticMarkup(
@@ -799,8 +801,11 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
 
       const res = await resolveNativePlaybackSource(track, 'expired-oauth-token');
       expect(res.source).toBe('public');
+      expect(res.url).toMatch(
+        /googleapis\.com\/drive\/v3\/files\/.*\?alt=media&key=|drive\.usercontent\.google\.com\/download\?id=/,
+      );
       expect(res.fallbackUrl).toBeTruthy();
-      expect(res.url).toBe(res.fallbackUrl);
+      expect(res.fallbackUrl).not.toBe(res.url);
       expect(res.headers).toBeUndefined();
       expect(getStoredDriveAccessToken()).toBeNull();
     }
@@ -1280,6 +1285,7 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
         );
       });
       expect(container.querySelector('[data-vethathiri-ambient-bar="true"]')).toBeNull();
+      expect(container.querySelector('button[aria-label="Start from beginning"]')).not.toBeNull();
 
       // 2. Vethathiri track: ambient bar renders Rain (downloaded & visible), hides Singing Bowl (hidden)
       await act(async () => {
@@ -1314,6 +1320,7 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
       expect(bar!.querySelector('button[aria-label*="Rain"]')).not.toBeNull();
       expect(bar!.querySelector('button[aria-label*="Singing Bowl"]')).toBeNull();
       expect(bar!.querySelector('button[aria-label*="Thunder"]')).toBeNull();
+      expect(container.querySelector('button[aria-label="Start from beginning"]')).not.toBeNull();
     } finally {
       await act(async () => {
         root.unmount();
@@ -1322,5 +1329,23 @@ describe('Drive OAuth/HTML fallback & full-download video playback', () => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
         prevEnv;
     }
+  });
+
+  it('getWebAudioFallbackUrls uses drive.usercontent.google.com and never legacy uc?export=download', () => {
+    const urls = getWebAudioFallbackUrls('test-file-123');
+    expect(urls.some((u) => u.includes('drive.usercontent.google.com/download?id=test-file-123&export=download'))).toBe(true);
+    expect(urls.some((u) => u.includes('drive.google.com/uc?'))).toBe(false);
+  });
+
+  it('syncStore clamps and persists vethathiriPlaybackSpeed between 1x and 3x', () => {
+    const savedHigh = updatePreferences({ vethathiriPlaybackSpeed: 4.5 });
+    expect(savedHigh.preferences.vethathiriPlaybackSpeed).toBe(3);
+
+    const savedLow = updatePreferences({ vethathiriPlaybackSpeed: 0.5 });
+    expect(savedLow.preferences.vethathiriPlaybackSpeed).toBe(1);
+
+    const savedValid = updatePreferences({ vethathiriPlaybackSpeed: 2.5 });
+    expect(savedValid.preferences.vethathiriPlaybackSpeed).toBe(2.5);
+    expect(loadLocalSyncState().preferences.vethathiriPlaybackSpeed).toBe(2.5);
   });
 });

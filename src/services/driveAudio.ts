@@ -125,6 +125,16 @@ function buildPublicShareFallbackUrl(driveFileId: string): string {
   return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download`;
 }
 
+export function getWebAudioFallbackUrls(driveFileId: string): string[] {
+  const urls: string[] = [];
+  const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
+  if (apiKey) {
+    urls.push(buildDriveApiUrl(driveFileId, apiKey));
+  }
+  urls.push(buildPublicShareFallbackUrl(driveFileId));
+  return Array.from(new Set(urls));
+}
+
 function buildPublicOrApiKeyUrl(driveFileId: string): string {
   const apiKey = import.meta.env.VITE_GOOGLE_DRIVE_API_KEY?.trim();
   return apiKey
@@ -495,9 +505,7 @@ export async function resolveNativePlaybackSource(
     }
   }
 
-  const fallbackUrl = Capacitor.isNativePlatform()
-    ? buildPublicShareFallbackUrl(track.driveFileId)
-    : buildDriveProxyUrl(track.driveFileId);
+  const apiOrPublicUrl = buildPublicOrApiKeyUrl(track.driveFileId);
   const proxyFallbackUrl = buildDriveProxyUrl(track.driveFileId);
   const token = driveAccessToken ?? getStoredDriveAccessToken();
   if (token) {
@@ -506,14 +514,14 @@ export async function resolveNativePlaybackSource(
     if (probe === 'expired') {
       setStoredDriveAccessToken(null);
       return {
-        url: fallbackUrl,
+        url: apiOrPublicUrl,
         fallbackUrl: proxyFallbackUrl,
         source: 'public',
       };
     }
     if (probe === 'html') {
       return {
-        url: fallbackUrl,
+        url: apiOrPublicUrl,
         fallbackUrl: proxyFallbackUrl,
         source: 'public',
       };
@@ -527,7 +535,7 @@ export async function resolveNativePlaybackSource(
   }
 
   return {
-    url: buildPublicOrApiKeyUrl(track.driveFileId),
+    url: apiOrPublicUrl,
     fallbackUrl: proxyFallbackUrl,
     source: 'public',
   };
